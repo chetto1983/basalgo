@@ -1,0 +1,11 @@
+{{define "title"}}Plan of {{.Data.Company.Name}}{{end}}
+{{define "main"}}{{$c := .Data.Company}}{{$a := .Data.Account}}<p><a href="/c/{{$c.Slug}}">{{$c.Name}}</a></p>
+<h1>Plan and billing</h1>
+{{with .Data.Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{if eq $a.Status "past_due"}}<p class="error" role="alert">The last payment failed. Update the payment method, or the company goes back to the free plan.</p>{{end}}
+{{if $a.EndsAt}}<p>The plan ends on {{$a.EndsAt.UTC.Format "2 January 2006"}}.</p>
+{{else if and $a.PeriodEnd (eq $a.Status "trialing")}}<p>The trial ends on {{$a.PeriodEnd.UTC.Format "2 January 2006"}}. Then the first payment is taken.</p>
+{{else if and $a.PeriodEnd (eq $a.Status "active")}}<p>The plan renews on {{$a.PeriodEnd.UTC.Format "2 January 2006"}}.</p>{{end}}
+<ul class="rows">{{range .Data.Offers}}<li><span class="who">{{.Name}}<span class="muted">{{if .Seats}}Up to {{.Seats}} people{{else}}Any number of people{{end}}{{with .Price}}, {{.}}{{end}}</span></span>
+{{if .Current}}<span class="muted">current</span>{{else if and .Price (not $a.Subscribed)}}<form method="post" action="/c/{{$c.Slug}}/billing/checkout"><input type="hidden" name="plan" value="{{.Key}}"><button class="primary">{{if .OnTrial}}Try {{.TrialDays}} days free{{else}}Choose {{.Name}}{{end}}</button></form>{{end}}</li>{{end}}</ul>
+{{if $a.Customer}}<form class="stack others" method="post" action="/c/{{$c.Slug}}/billing/portal"><button>{{if $a.Subscribed}}Change plan, card or cancel{{else}}Invoices and cards{{end}}</button></form>{{end}}{{end}}

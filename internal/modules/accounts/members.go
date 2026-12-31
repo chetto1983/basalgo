@@ -32,6 +32,8 @@ type companyView struct {
 	Members     []member
 	Invitations []invited
 	Problem     string
+	// Billing is whether plans are sold here.
+	Billing bool
 }
 
 // CanManage lets the template hide what the server would refuse anyway.
@@ -45,7 +47,7 @@ func (h handler) showCompany(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) renderCompany(w http.ResponseWriter, r *http.Request, status int, problem string) {
-	v := companyView{Company: auth.From(r.Context()).Tenant, Problem: problem}
+	v := companyView{Company: auth.From(r.Context()).Tenant, Problem: problem, Billing: h.seats != nil}
 	err := auth.InTx(r.Context(), h.Pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT u.id::text, u.name, u.email, m.role FROM accounts.members m JOIN accounts.users u ON u.id = m.user_id
@@ -111,6 +113,9 @@ func (h handler) invite(w http.ResponseWriter, r *http.Request) {
 		if already {
 			return problem(email + " is already a member.")
 		}
+		if err := h.checkSeats(ctx, tx, tenant.ID, email); err != nil {
+			return err
+		}
 		expires := time.Now().Add(invitationLife)
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO accounts.invitations (tenant_id, email, role, expires_at) VALUES ($1, $2, $3, $4)
@@ -132,6 +137,36 @@ func (h handler) invite(w http.ResponseWriter, r *http.Request) {
 		}, nil)
 		return err
 	})
+}
+
+// SeatLimit returns how many people the company that tx acts for may have, or 0 for no limit.
+type SeatLimit func(ctx context.Context, tx pgx.Tx) (int, error)
+
+// checkSeats makes sure that one more invitation fits the company's plan. Nobody is put out
+// when the plan shrinks: the company only cannot grow.
+func (h handler) checkSeats(ctx context.Context, tx pgx.Tx, tenantID, email string) error {
+	if h.seats == nil {
+		return nil
+	}
+	limit, err := h.seats(ctx, tx)
+	if err != nil || limit == 0 {
+		return err
+	}
+	// Two invitations sent together take turns, or both would find the last seat free.
+	if _, err := tx.Exec(ctx, `SELECT FROM accounts.tenants WHERE id = $1 FOR UPDATE`, tenantID); err != nil {
+		return err
+	}
+	var taken int
+	if err := tx.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM accounts.members WHERE tenant_id = $1)
+		     + (SELECT count(*) FROM accounts.invitations WHERE tenant_id = $1 AND email <> $2 AND expires_at > now())`,
+		tenantID, email).Scan(&taken); err != nil {
+		return err
+	}
+	if taken >= limit {
+		return problem(fmt.Sprintf("Your plan includes %d people, counting invitations. An owner can change it under Plan and billing.", limit))
+	}
+	return nil
 }
 
 func (h handler) cancelInvitation(w http.ResponseWriter, r *http.Request) {

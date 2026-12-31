@@ -20,10 +20,18 @@ import (
 	"github.com/chetto1983/basalgo/internal/dbtest"
 	"github.com/chetto1983/basalgo/internal/module"
 	"github.com/chetto1983/basalgo/internal/modules"
+	"github.com/chetto1983/basalgo/internal/stripetest"
 )
 
 // These tests read the list of modules, so a new one is covered the day it is added.
-var enabled = modules.Enabled(config.Config{DemoEnabled: true})
+var enabled = must(modules.Enabled(config.Config{DemoEnabled: true, Stripe: stripetest.Config}))
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
 
 // openTables hold nothing that belongs to a person or a company, or are read before anyone
 // is known. Add one only with that reason.
@@ -91,6 +99,9 @@ func TestDatabaseShowsOnlyTheCompanyInScope(t *testing.T) {
 		b := apitest.SignIn(t, api, pool, name+"@example.com")
 		slug := b.CreateCompany(t, name)
 		b.Post("/c/"+slug+"/invitations", "email", "guest-of-"+name+"@example.com", "role", "member")
+		if _, err := owner.Exec(ctx, `INSERT INTO billing.companies (tenant_id) SELECT id FROM accounts.tenants WHERE slug = $1`, slug); err != nil {
+			t.Fatal(err)
+		}
 		r := httptest.NewRequest("POST", "/v1/companies/"+slug+"/pings", strings.NewReader(`{"message":"x"}`))
 		if rec := b.Do(r); rec.Code != http.StatusAccepted {
 			t.Fatalf("ping = %d %s", rec.Code, rec.Body)

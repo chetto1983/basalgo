@@ -1,14 +1,14 @@
 # Basalgo
 
 A SaaS boilerplate in Go, built to serve many users from very little hardware. One image,
-12 MB to download, runs three commands: `api`, `worker` and `migrate`. It needs Postgres, Redis
+14 MB to download, runs three commands: `api`, `worker` and `migrate`. It needs Postgres, Redis
 and an SMTP server.
 
 **What works:** sign-in with a passkey, a code sent by email, or Google, Microsoft and any
 other OpenID Connect provider, companies with owners, admins and members, invitations, a
-record of activity, isolation between companies enforced by Postgres, and
-[K3S](deploy/README.md) with HTTPS, backups, restore and alerts. **What does not exist yet:**
-payments. Nobody outside the project has reviewed its security.
+record of activity, plans with limits and subscriptions through Stripe, isolation between
+companies enforced by Postgres, and [K3S](deploy/README.md) with HTTPS, backups, restore and
+alerts. **What does not exist yet:** export and deletion of a company's data, a public API. Nobody outside the project has reviewed its security.
 
 ## Try it
 
@@ -51,6 +51,11 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
 - **Each company has a record of who did what.** `audit.Record` writes it in the transaction of
   the change. Owners and admins read it. The application can add to it, but Postgres refuses to
   let it change or delete a line.
+- **The plan is a row of ours.** Stripe's webhooks only say that something changed: a job then
+  asks Stripe how things are, so events that arrive twice, late or out of order do no harm. If
+  one is lost, the worker asks again a day after the period ends. While Stripe is down nobody
+  can buy, and everything else works. Plans and their limits are in
+  [billing.go](internal/modules/billing/billing.go), prices are in Stripe.
 - **There are no passwords.** A code has 8 digits, works once, for 10 minutes and 5 tries, and
   only in the browser that asked for it. The database keeps hashes of codes and session tokens.
   The queue keeps each email, code included, for about a day after it is sent.
@@ -143,6 +148,25 @@ an application registered at the provider, with the callback
 With `make up`, put them in `.env`, which git ignores. The provider must have the same address
 for the browser and for the container. Checked by hand against Keycloak 26.8.4. Google and
 Microsoft were not tried with real accounts.
+
+### Payments
+
+Without `BASALGO_STRIPE_SECRET_KEY` nothing is sold and nothing is limited. The API and the
+worker both read these:
+
+| Variable | |
+|---|---|
+| `BASALGO_STRIPE_SECRET_KEY` | a restricted key is enough: write on Customers, Checkout Sessions and Customer portal, read on Products, Prices and Subscriptions |
+| `BASALGO_STRIPE_WEBHOOK_SECRET` | of an endpoint at `<BASALGO_PUBLIC_URL>/webhooks/stripe`, for the `customer.subscription.*` events, in snapshot format |
+| `BASALGO_STRIPE_PRODUCTS` | the product of each paid plan, such as `pro=prod_123`. Its default price is what people pay |
+| `BASALGO_STRIPE_SELLER` | `stripe`: Stripe sells in its own name and pays the VAT ([Managed Payments](https://docs.stripe.com/payments/managed-payments), for 3.5% more). `self`: you sell, you owe the VAT and the invoices, and Stripe Tax must be on |
+
+In Stripe's dashboard, allow customers to switch plans in the customer portal, and choose what
+happens when all attempts at a payment fail: cancel the subscription. Until then the company
+keeps its plan. Requests are checked against Stripe's own
+[stripe-mock](https://github.com/stripe/stripe-mock). No real account has been used yet.
+
+### Roles and memory
 
 Without the bootstrap URL, create both roles first and grant `basalgo_migrate` CREATE on the
 database. The worker needs a direct connection or a session pooler, because it uses `LISTEN`.

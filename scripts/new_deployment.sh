@@ -24,6 +24,7 @@ super=$(password) migrate=$(password) app=$(password)
 url() { echo "postgres://$1:$2@postgres:5432/basalgo?sslmode=disable"; }
 cat >"$target/secrets/app.env" <<EOF
 BASALGO_DB_URL=$(url basalgo_app "$app")
+# To sell plans, add the BASALGO_STRIPE_* variables from the README here.
 EOF
 cat >"$target/secrets/api.env" <<EOF
 BASALGO_PUBLIC_URL=https://$host

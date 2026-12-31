@@ -73,6 +73,31 @@ func TestPublicURL(t *testing.T) {
 	}
 }
 
+func TestStripe(t *testing.T) {
+	good := map[string]string{
+		"BASALGO_STRIPE_SECRET_KEY": "sk_test_x", "BASALGO_STRIPE_WEBHOOK_SECRET": "whsec_x",
+		"BASALGO_STRIPE_PRODUCTS": "pro=prod_1, team=prod_2", "BASALGO_STRIPE_SELLER": "stripe",
+	}
+	cfg, err := Load(env(good))
+	if err != nil || !cfg.Stripe.Managed || len(cfg.Stripe.Products) != 2 || cfg.Stripe.Products["team"] != "prod_2" {
+		t.Fatalf("stripe = %+v, %v", cfg.Stripe, err)
+	}
+	for key, value := range map[string]string{
+		"BASALGO_STRIPE_WEBHOOK_SECRET": "",
+		"BASALGO_STRIPE_PRODUCTS":       "prod_1",
+		"BASALGO_STRIPE_SELLER":         "",
+	} {
+		bad := maps.Clone(good)
+		bad[key] = value
+		if _, err := Load(env(bad)); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s=%q: %v", key, value, err)
+		}
+	}
+	if _, err := Load(env(map[string]string{})); err != nil {
+		t.Errorf("without Stripe: %v", err)
+	}
+}
+
 func TestOIDCProviders(t *testing.T) {
 	good := map[string]string{
 		"BASALGO_OIDC":                      "google, work",

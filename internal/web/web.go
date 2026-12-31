@@ -58,7 +58,8 @@ func (a Asset) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(a.content)
 }
 
-// Page parses one page inside the common frame. The file defines "title" and "main".
+// Page parses one page inside the common frame. The file defines "title" and
+// "main", and may define "head".
 func Page(files fs.FS, name string) *template.Template {
 	return template.Must(template.Must(layout.Clone()).ParseFS(files, name))
 }

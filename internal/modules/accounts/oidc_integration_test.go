@@ -18,7 +18,7 @@ func newStackWith(t *testing.T, fake *oidctest.Provider) stack {
 	s := newStack(t)
 	s.api = apitest.New(t, s.app, accounts.Sessions{Pool: s.app}, apitest.Unlimited{}, accounts.Module([]config.OIDCProvider{{
 		Name: "test", Label: "Test ID", Issuer: fake.URL, ClientID: oidctest.ClientID, ClientSecret: oidctest.ClientSecret,
-	}}))
+	}}, nil))
 	return s
 }
 

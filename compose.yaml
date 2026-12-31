@@ -62,7 +62,7 @@ services:
   api:
     <<: *basalgo
     command: [api]
-    env_file: [{path: .env, required: false}] # for BASALGO_OIDC_*
+    env_file: &env_file [{path: .env, required: false}] # for BASALGO_OIDC_* and BASALGO_STRIPE_*
     environment:
       <<: *environment
       BASALGO_REDIS_URL: redis://redis:6379/0
@@ -76,6 +76,7 @@ services:
   worker:
     <<: *basalgo
     command: [worker]
+    env_file: *env_file
     environment:
       <<: *environment
       BASALGO_SMTP_URL: smtp://mailpit:1025?tls=none

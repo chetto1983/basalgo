@@ -38,6 +38,9 @@ func New(t *testing.T, pool *pgxpool.Pool, sessions httpapi.Authenticator, limit
 	}
 	var routes []httpapi.Route
 	for _, m := range modules {
+		if m.Routes == nil {
+			continue
+		}
 		routes = append(routes, m.Routes(module.Deps{Pool: pool, Queue: queue, Limits: limits, PublicURL: PublicURL})...)
 	}
 	h, err := httpapi.New(httpapi.Config{Routes: routes, MaxInFlight: 8, Metrics: prometheus.NewRegistry(),

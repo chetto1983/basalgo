@@ -33,6 +33,8 @@ type Config struct {
 
 	// OIDC lists the providers people may sign in with. Only the API uses it.
 	OIDC []OIDCProvider
+	// Stripe is read by the API and the worker. Without a key nothing is sold.
+	Stripe Stripe
 
 	DatabaseMaxConns int
 	HTTPAddr         string
@@ -57,6 +59,17 @@ type OIDCProvider struct {
 	Issuer, ClientID, ClientSecret string
 }
 
+// Stripe is the account that receives the payments.
+type Stripe struct {
+	SecretKey, WebhookSecret string
+	// Products maps each paid plan to a product in Stripe.
+	Products map[string]string
+	// Managed makes Stripe the seller, which then owes the VAT.
+	Managed bool
+	// APIURL replaces Stripe's address in tests.
+	APIURL string
+}
+
 // Load reads the variables through getenv. It reports every malformed value at once and
 // leaves the check for required ones to Require, because each command needs a different set.
 func Load(getenv func(string) string) (Config, error) {
@@ -70,6 +83,7 @@ func Load(getenv func(string) string) (Config, error) {
 		MailFrom:          getenv("BASALGO_MAIL_FROM"),
 		PublicURL:         r.publicURL("BASALGO_PUBLIC_URL"),
 		OIDC:              r.providers("BASALGO_OIDC"),
+		Stripe:            r.stripe(),
 		ProxyHops:         r.integer("BASALGO_PROXY_HOPS", 0, 0),
 		HTTPAddr:          r.text("BASALGO_HTTP_ADDR", ":8080"),
 		AdminAddr:         r.text("BASALGO_ADMIN_ADDR", ":9090"),
@@ -137,6 +151,36 @@ func (r *reader) providers(key string) []OIDCProvider {
 		found = append(found, p)
 	}
 	return found
+}
+
+func (r *reader) stripe() Stripe {
+	s := Stripe{
+		SecretKey: r.getenv("BASALGO_STRIPE_SECRET_KEY"), WebhookSecret: r.getenv("BASALGO_STRIPE_WEBHOOK_SECRET"),
+		Products: map[string]string{}, APIURL: r.getenv("BASALGO_STRIPE_API_URL"),
+	}
+	if s.SecretKey == "" {
+		return s
+	}
+	if err := Require("BASALGO_STRIPE_WEBHOOK_SECRET", s.WebhookSecret); err != nil {
+		r.errs = append(r.errs, err)
+	}
+	for pair := range strings.SplitSeq(r.getenv("BASALGO_STRIPE_PRODUCTS"), ",") {
+		plan, product, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		if !ok || plan == "" || product == "" {
+			r.errs = append(r.errs, errors.New("BASALGO_STRIPE_PRODUCTS must look like pro=prod_123,team=prod_456"))
+			break
+		}
+		s.Products[plan] = product
+	}
+	switch r.getenv("BASALGO_STRIPE_SELLER") {
+	case "self":
+	case "stripe":
+		s.Managed = true
+	default:
+		// It decides who owes the VAT, so there is no default.
+		r.errs = append(r.errs, errors.New("BASALGO_STRIPE_SELLER must be self or stripe"))
+	}
+	return s
 }
 
 // httpsOrLocal accepts plain HTTP only on this machine.

@@ -44,8 +44,12 @@ func Migrate(ctx context.Context, cfg config.Config) error {
 			return err
 		}
 	}
+	enabled, err := modules.Enabled(cfg)
+	if err != nil {
+		return err
+	}
 	if err := db.Migrate(ctx, cfg.BootstrapURL, cfg.MigrateURL, cfg.DatabaseURL,
-		module.Schemas(modules.Enabled(cfg)), jobs.Migrate); err != nil {
+		module.Schemas(enabled), jobs.Migrate); err != nil {
 		return err
 	}
 	slog.Info("schema is up to date")
@@ -169,13 +173,16 @@ func start(ctx context.Context, cfg config.Config) (*process, error) {
 	if err := config.Require("BASALGO_DB_URL", cfg.DatabaseURL); err != nil {
 		return nil, err
 	}
+	enabled, err := modules.Enabled(cfg)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
 	pool, err := db.Open(ctx, cfg.DatabaseURL, cfg.DatabaseMaxConns)
 	if err != nil {
 		return nil, err
 	}
-	enabled := modules.Enabled(cfg)
 	checkSchemas := func(ctx context.Context, pool *pgxpool.Pool) error {
 		return db.CheckMigrated(ctx, pool, module.Schemas(enabled))
 	}

@@ -40,12 +40,13 @@ func sub(dir string) fs.FS {
 	return f
 }
 
-// Module returns the feature. People can also sign in with the given providers.
-func Module(providers []config.OIDCProvider) module.Module {
+// Module returns the feature. People can also sign in with the given providers. Without a
+// SeatLimit companies grow as they like.
+func Module(providers []config.OIDCProvider, seats SeatLimit) module.Module {
 	return module.Module{
 		Name:       "accounts",
 		Migrations: sub("migrations"),
-		Routes:     func(d module.Deps) []httpapi.Route { return routes(d, providers) },
+		Routes:     func(d module.Deps) []httpapi.Route { return routes(d, providers, seats) },
 		Jobs: func(workers *river.Workers, pool *pgxpool.Pool) {
 			river.AddWorker(workers, &cleaner{pool: pool})
 		},
@@ -61,13 +62,14 @@ type handler struct {
 	cookies                                        cookies
 	providers                                      []*provider
 	passkeys                                       *webauthn.WebAuthn
+	seats                                          SeatLimit
 	signIn, code, home, account, company, activity *template.Template
 }
 
-func routes(d module.Deps, providers []config.OIDCProvider) []httpapi.Route {
+func routes(d module.Deps, providers []config.OIDCProvider, seats SeatLimit) []httpapi.Route {
 	pages := sub("pages")
 	h := handler{
-		Deps: d, cookies: cookiesFor(d.PublicURL), passkeys: newPasskeys(d.PublicURL),
+		Deps: d, cookies: cookiesFor(d.PublicURL), passkeys: newPasskeys(d.PublicURL), seats: seats,
 		signIn: web.Page(pages, "sign_in.html"), code: web.Page(pages, "code.html"),
 		home: web.Page(pages, "home.html"), account: web.Page(pages, "account.html"), activity: web.Page(pages, "activity.html"),
 		company: web.Page(pages, "company.html"),
