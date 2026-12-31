@@ -1,0 +1,19 @@
+version: "2"
+run:
+  build-tags: [integration]
+linters:
+  default: none
+  enable: [errcheck, govet, ineffassign, staticcheck, unused, misspell, gosec, revive, dupl, modernize]
+  settings:
+    gosec:
+      excludes: [G115] # integer conversions here are bounded where they are parsed
+    revive:
+      rules:
+        - name: exported
+          arguments: [disableStutteringCheck]
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gosec, errcheck, dupl]
+formatters:
+  enable: [gofmt]

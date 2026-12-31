@@ -1,0 +1,55 @@
+# Local stack. The passwords are public: never reuse them, and never expose these ports.
+x-basalgo: &basalgo
+  image: basalgo:local
+  environment: &env
+    BASALGO_DB_URL: postgres://basalgo_app:local-only@postgres:5432/basalgo?sslmode=disable
+    BASALGO_DEMO_ENABLED: "true"
+    GOMEMLIMIT: 100MiB
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 128m
+  cpus: 0.5
+  stop_grace_period: 30s
+
+services:
+  postgres:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_DB: basalgo
+      POSTGRES_PASSWORD: local-only
+    ports: ["127.0.0.1:${BASALGO_POSTGRES_PORT:-5432}:5432"]
+    volumes: [postgres:/var/lib/postgresql]
+    # -h: during its first start Postgres answers on the socket before it is really up.
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, basalgo]
+      interval: 1s
+      retries: 60
+    mem_limit: 512m
+    cpus: 1
+
+  migrate:
+    image: basalgo:local
+    build: .
+    command: [migrate]
+    environment:
+      BASALGO_DB_BOOTSTRAP_URL: postgres://postgres:local-only@postgres:5432/basalgo?sslmode=disable
+      BASALGO_DB_MIGRATE_URL: postgres://basalgo_migrate:local-only@postgres:5432/basalgo?sslmode=disable
+      BASALGO_DB_URL: postgres://basalgo_app:local-only@postgres:5432/basalgo?sslmode=disable
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *basalgo
+    command: [api]
+    ports: ["127.0.0.1:8080:8080", "127.0.0.1:9090:9090"]
+
+  worker:
+    <<: *basalgo
+    command: [worker]
+    ports: ["127.0.0.1:9091:9090"]
+
+volumes:
+  postgres:
