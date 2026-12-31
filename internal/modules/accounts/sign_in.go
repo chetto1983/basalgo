@@ -36,10 +36,11 @@ var (
 type signInView struct {
 	Email, Problem string
 	Providers      []*provider
+	Script         string
 }
 
 func (h handler) signInView(email, problem string) signInView {
-	return signInView{Email: email, Problem: problem, Providers: h.providers}
+	return signInView{Email: email, Problem: problem, Providers: h.providers, Script: passkeyScript.Path}
 }
 
 func (h handler) showSignIn(w http.ResponseWriter, r *http.Request) {
@@ -56,22 +57,24 @@ func (h handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	h.startCode(w, r, email, nil)
 }
 
+// allowed counts an event of sign-in. Unlike other traffic it stops when Redis is down:
+// without limits, codes could be guessed.
+func (h handler) allowed(w http.ResponseWriter, r *http.Request, rule limit.Rule, key string) bool {
+	ok, err := h.Limits.Allow(r.Context(), rule, key)
+	if err != nil {
+		httpapi.Fail(w, r, err)
+		return false
+	}
+	if !ok {
+		httpapi.TooMany(w, r, rule)
+	}
+	return ok
+}
+
 // startCode sends a code to email. The right code also links outside, when there is one.
 func (h handler) startCode(w http.ResponseWriter, r *http.Request, email string, outside *identity) {
-	for _, check := range []struct {
-		rule limit.Rule
-		key  string
-	}{{codesPerAddress, httpapi.ClientAddress(r)}, {codesPerEmail, email}} {
-		allowed, err := h.Limits.Allow(r.Context(), check.rule, check.key)
-		if err != nil {
-			// Unlike other traffic, sign-in stops: without limits, codes could be guessed.
-			httpapi.Fail(w, r, err)
-			return
-		}
-		if !allowed {
-			httpapi.TooMany(w, r, check.rule)
-			return
-		}
+	if !h.allowed(w, r, codesPerAddress, httpapi.ClientAddress(r)) || !h.allowed(w, r, codesPerEmail, email) {
+		return
 	}
 
 	n, err := rand.Int(rand.Reader, big.NewInt(1e8))

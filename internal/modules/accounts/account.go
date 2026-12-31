@@ -18,8 +18,16 @@ type session struct {
 
 type linked struct{ ID, Provider string }
 
+type passkey struct {
+	ID, Device string
+	CreatedAt  time.Time
+	UsedAt     *time.Time
+}
+
 type accountView struct {
 	Name, Problem string
+	Script        string
+	Passkeys      []passkey
 	Linked        []linked
 	Sessions      []session
 }
@@ -29,6 +37,7 @@ func (h handler) showAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) renderAccount(w http.ResponseWriter, r *http.Request, status int, v accountView) {
+	v.Script = passkeyScript.Path
 	err := auth.InTx(r.Context(), h.Pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `
 			SELECT id::text, device, created_at FROM accounts.sessions
@@ -37,6 +46,13 @@ func (h handler) renderAccount(w http.ResponseWriter, r *http.Request, status in
 			return err
 		}
 		if v.Sessions, err = pgx.CollectRows(rows, pgx.RowToStructByPos[session]); err != nil {
+			return err
+		}
+		rows, err = tx.Query(r.Context(), `SELECT id::text, device, created_at, used_at FROM accounts.passkeys ORDER BY created_at LIMIT 50`)
+		if err != nil {
+			return err
+		}
+		if v.Passkeys, err = pgx.CollectRows(rows, pgx.RowToStructByPos[passkey]); err != nil {
 			return err
 		}
 		rows, err = tx.Query(r.Context(), `SELECT id::text, provider FROM accounts.identities ORDER BY created_at LIMIT 50`)

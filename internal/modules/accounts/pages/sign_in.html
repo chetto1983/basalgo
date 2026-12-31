@@ -7,5 +7,11 @@
 <input id="email" name="email" type="email" autocomplete="email" required maxlength="254" value="{{.Data.Email}}">
 <button class="primary">Email me a code</button>
 </form>
+<form class="stack others" method="post" action="/login/passkey" data-passkey="get" data-options="/login/passkey/options" hidden>
+<input type="hidden" name="answer">
+<button>Sign in with a passkey</button>
+<p class="error" role="alert"></p>
+</form>
+<script type="module" src="{{.Data.Script}}"></script>
 {{with .Data.Providers}}<div class="stack others"><p class="muted">or</p>
 {{range .}}<a class="button" href="/login/with/{{.Name}}">Continue with {{.Label}}</a>{{end}}</div>{{end}}{{end}}

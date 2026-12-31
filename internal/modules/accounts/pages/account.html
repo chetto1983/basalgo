@@ -7,6 +7,15 @@
 <input id="name" name="name" autocomplete="name" required maxlength="100" value="{{.Data.Name}}">
 <button class="primary">Save name</button>
 </form>
+<h2>Passkeys</h2>
+<p class="muted">Sign in with your fingerprint, face or device PIN, without waiting for a code.</p>
+{{with .Data.Passkeys}}<ul class="rows">{{range .}}<li><span class="who">{{.Device}}<span class="muted">added {{.CreatedAt.UTC.Format "2 January 2006"}}, {{with .UsedAt}}last used {{.UTC.Format "2 January 2006"}}{{else}}never used{{end}}</span></span><form method="post" action="/account/passkeys/{{.ID}}/remove"><button class="danger" aria-label="Remove the passkey from {{.Device}}">Remove</button></form></li>{{end}}</ul>{{end}}
+<form class="stack others" method="post" action="/account/passkeys" data-passkey="create" data-options="/account/passkeys/options" hidden>
+<input type="hidden" name="answer">
+<button>Add a passkey</button>
+<p class="error" role="alert"></p>
+</form>
+<script type="module" src="{{.Data.Script}}"></script>
 {{with .Data.Linked}}<h2>Linked accounts</h2>
 <p class="muted">They sign you in without a code.</p>
 <ul class="rows">{{range .}}<li><span class="who">{{.Provider}}</span><form method="post" action="/account/linked/{{.ID}}/remove"><button class="danger" aria-label="Remove {{.Provider}}">Remove</button></form></li>{{end}}</ul>{{end}}

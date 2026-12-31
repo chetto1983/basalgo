@@ -1,5 +1,5 @@
 // Package web renders the HTML pages. Modules bring the content, this package the frame,
-// the stylesheet and the security headers. No page needs JavaScript, and none is allowed.
+// the stylesheet and the security headers. A page may load a script only from this server.
 package web
 
 import (
@@ -10,7 +10,9 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
+	"path"
 
 	"github.com/chetto1983/basalgo/internal/auth"
 )
@@ -21,27 +23,39 @@ const Product = "Basalgo"
 //go:embed layout.html error.html app.css
 var files embed.FS
 
-var stylesheet = must(files.ReadFile("app.css"))
-
-// StylesheetPath changes with the content, so browsers may keep the file forever.
-var StylesheetPath = "/static/" + digest(stylesheet) + ".css"
+// Stylesheet is the look of every page.
+var Stylesheet = NewAsset(files, "app.css")
 
 var layout = template.Must(template.New("layout.html").
-	Funcs(template.FuncMap{"product": func() string { return Product }, "stylesheet": func() string { return StylesheetPath }}).
+	Funcs(template.FuncMap{"product": func() string { return Product }, "stylesheet": func() string { return Stylesheet.Path }}).
 	ParseFS(files, "layout.html"))
 
 var errorPage = Page(files, "error.html")
 
-func must(b []byte, err error) []byte {
+// Asset is a file that pages load. Its path changes with the content, so browsers may keep it
+// forever.
+type Asset struct {
+	Path      string
+	mediaType string
+	content   []byte
+}
+
+// NewAsset reads an embedded file.
+func NewAsset(files fs.FS, name string) Asset {
+	content, err := fs.ReadFile(files, name)
 	if err != nil {
 		panic(err) // embedded at build time
 	}
-	return b
+	sum := sha256.Sum256(content)
+	extension := path.Ext(name)
+	return Asset{"/static/" + hex.EncodeToString(sum[:8]) + extension, mime.TypeByExtension(extension), content}
 }
 
-func digest(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:8])
+func (a Asset) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", a.mediaType)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(a.content)
 }
 
 // Page parses one page inside the common frame. The file defines "title" and "main".
@@ -65,7 +79,7 @@ func Render(w http.ResponseWriter, r *http.Request, status int, page *template.T
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
@@ -75,12 +89,4 @@ func Render(w http.ResponseWriter, r *http.Request, status int, page *template.T
 // Error answers with a page that says what happened.
 func Error(w http.ResponseWriter, r *http.Request, status int, message string) {
 	Render(w, r, status, errorPage, struct{ Title, Message string }{http.StatusText(status), message})
-}
-
-// Stylesheet serves StylesheetPath.
-func Stylesheet(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(stylesheet)
 }

@@ -1,5 +1,5 @@
-// Package accounts signs people in, with a code sent by email or an outside account, and manages companies, their
-// members and invitations. There are no passwords to store, leak or hash.
+// Package accounts signs people in, with a passkey, a code sent by email or an outside account, and
+// manages companies, their members and invitations. There are no passwords to store, leak or hash.
 package accounts
 
 import (
@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -59,13 +60,14 @@ type handler struct {
 	module.Deps
 	cookies                              cookies
 	providers                            []*provider
+	passkeys                             *webauthn.WebAuthn
 	signIn, code, home, account, company *template.Template
 }
 
 func routes(d module.Deps, providers []config.OIDCProvider) []httpapi.Route {
 	pages := sub("pages")
 	h := handler{
-		Deps: d, cookies: cookiesFor(d.PublicURL),
+		Deps: d, cookies: cookiesFor(d.PublicURL), passkeys: newPasskeys(d.PublicURL),
 		signIn: web.Page(pages, "sign_in.html"), code: web.Page(pages, "code.html"),
 		home: web.Page(pages, "home.html"), account: web.Page(pages, "account.html"),
 		company: web.Page(pages, "company.html"),
@@ -80,12 +82,18 @@ func routes(d module.Deps, providers []config.OIDCProvider) []httpapi.Route {
 		{Pattern: "POST /login/code", Access: httpapi.Public, Handler: h.checkCode},
 		{Pattern: "GET /login/with/{provider}", Access: httpapi.Public, Handler: h.leaveForProvider},
 		{Pattern: "GET /login/with/{provider}/callback", Access: httpapi.Public, Handler: h.returnFromProvider},
+		{Pattern: "POST /login/passkey/options", Access: httpapi.Public, Handler: h.askPasskey},
+		{Pattern: "POST /login/passkey", Access: httpapi.Public, Handler: h.signInWithPasskey},
+		{Pattern: "GET " + passkeyScript.Path, Access: httpapi.Public, Handler: passkeyScript.ServeHTTP},
 		{Pattern: "POST /logout", Access: httpapi.SignedIn, Handler: h.signOut},
 
 		{Pattern: "GET /{$}", Access: httpapi.SignedIn, Handler: h.showHome},
 		{Pattern: "GET /account", Access: httpapi.SignedIn, Handler: h.showAccount},
 		{Pattern: "POST /account", Access: httpapi.SignedIn, Handler: h.rename},
 		{Pattern: "POST /account/sign-out-others", Access: httpapi.SignedIn, Handler: h.signOutOthers},
+		{Pattern: "POST /account/passkeys/options", Access: httpapi.SignedIn, Handler: h.askNewPasskey},
+		{Pattern: "POST /account/passkeys", Access: httpapi.SignedIn, Handler: h.addPasskey},
+		{Pattern: "POST /account/passkeys/{id}/remove", Access: httpapi.SignedIn, Handler: h.removePasskey},
 		{Pattern: "POST /account/linked/{id}/remove", Access: httpapi.SignedIn, Handler: h.unlink},
 		{Pattern: "POST /companies", Access: httpapi.SignedIn, Handler: h.createCompany},
 		{Pattern: "POST /invitations/{id}/accept", Access: httpapi.SignedIn, Handler: h.acceptInvitation},

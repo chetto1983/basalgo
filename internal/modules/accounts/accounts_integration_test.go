@@ -306,7 +306,7 @@ func TestEveryPageRenders(t *testing.T) {
 	b.Post("/c/"+slug+"/invitations", "email", "bruno@example.com", "role", "member")
 	for _, path := range []string{"/login", "/", "/account", "/c/" + slug} {
 		rec := b.Get(path)
-		if body := rec.Body.String(); rec.Code != 200 || !strings.HasSuffix(strings.TrimSpace(body), "</html>") || strings.Contains(body, "<script") {
+		if body := rec.Body.String(); rec.Code != 200 || !strings.HasSuffix(strings.TrimSpace(body), "</html>") || strings.Contains(body, "<script>") {
 			t.Errorf("%s = %d %s", path, rec.Code, body)
 		}
 	}

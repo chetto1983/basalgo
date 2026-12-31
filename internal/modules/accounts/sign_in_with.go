@@ -123,13 +123,18 @@ func (h handler) enroll(ctx context.Context, tx pgx.Tx, email, name string, outs
 }
 
 func (h handler) unlink(w http.ResponseWriter, r *http.Request) {
+	h.removeOwn(w, r, `DELETE FROM accounts.identities WHERE id = $1`)
+}
+
+// removeOwn deletes the row named in the path. Row-level security hides other people's.
+func (h handler) removeOwn(w http.ResponseWriter, r *http.Request, statement string) {
 	id := r.PathValue("id")
 	if !auth.IsUUID(id) {
 		notFound(w, r)
 		return
 	}
 	err := auth.InTx(r.Context(), h.Pool, func(tx pgx.Tx) error {
-		_, err := tx.Exec(r.Context(), `DELETE FROM accounts.identities WHERE id = $1`, id)
+		_, err := tx.Exec(r.Context(), statement, id)
 		return err
 	})
 	if err != nil {

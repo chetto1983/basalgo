@@ -62,6 +62,7 @@ func TestPublicURL(t *testing.T) {
 		"https://app.example.com/":     "https://app.example.com",
 		"http://localhost:8080":        "http://localhost:8080",
 		"https://app.example.com/path": "",
+		"https://192.0.2.1":            "",
 		"http://localhost.example.com": "",
 		"app.example.com":              "",
 	} {

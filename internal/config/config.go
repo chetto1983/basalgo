@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -152,10 +153,11 @@ func (r *reader) publicURL(key string) string {
 		return ""
 	}
 	u, err := url.Parse(raw)
-	if err == nil && httpsOrLocal(raw) && (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.User == nil {
+	if err == nil && httpsOrLocal(raw) && (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.User == nil &&
+		net.ParseIP(u.Hostname()) == nil { // passkeys belong to a name
 		return u.Scheme + "://" + u.Host
 	}
-	r.errs = append(r.errs, fmt.Errorf("%s must be https://host, or http://localhost", key))
+	r.errs = append(r.errs, fmt.Errorf("%s must be https://name, or http://localhost", key))
 	return ""
 }
 

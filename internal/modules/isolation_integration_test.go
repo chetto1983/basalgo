@@ -28,7 +28,8 @@ var enabled = modules.Enabled(config.Config{DemoEnabled: true})
 // openTables hold nothing that belongs to a person or a company, or are read before anyone
 // is known. Add one only with that reason.
 var openTables = map[string]bool{
-	"accounts.sign_ins": true, // looked up by the hash of a random token, before sign-in
+	"accounts.sign_ins":   true, // looked up by the hash of a random token, before sign-in
+	"accounts.challenges": true, // the same
 }
 
 var wildcard = regexp.MustCompile(`\{[^}]+\}`)

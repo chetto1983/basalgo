@@ -70,7 +70,7 @@ func New(cfg Config) (http.Handler, error) {
 		proxyHops:     cfg.ProxyHops,
 	}
 	cfg.Metrics.MustRegister(s.latency)
-	s.mux.HandleFunc("GET "+web.StylesheetPath, web.Stylesheet)
+	s.mux.Handle("GET "+web.Stylesheet.Path, web.Stylesheet)
 	for _, r := range cfg.Routes {
 		inCompany := strings.Contains(r.Pattern, "/{company}")
 		if r.Access <= undeclared || r.Access > Owner || inCompany != (r.Access >= Member) {

@@ -1,13 +1,13 @@
 # Basalgo
 
 A SaaS boilerplate in Go, built to serve many users from very little hardware. One image,
-11 MB to download, runs three commands: `api`, `worker` and `migrate`. It needs Postgres, Redis
+12 MB to download, runs three commands: `api`, `worker` and `migrate`. It needs Postgres, Redis
 and an SMTP server.
 
-**What works:** sign-in with a code sent by email or with Google, Microsoft and any other
-OpenID Connect provider, companies with owners, admins and members,
+**What works:** sign-in with a passkey, a code sent by email, or Google, Microsoft and any
+other OpenID Connect provider, companies with owners, admins and members,
 invitations, isolation between companies enforced by Postgres, and [K3S](deploy/README.md) with
-HTTPS, backups, restore and alerts. **What does not exist yet:** passkeys, payments. Nobody
+HTTPS, backups, restore and alerts. **What does not exist yet:** payments. Nobody
 outside the project has reviewed its security.
 
 ## Try it
@@ -51,12 +51,17 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
 - **There are no passwords.** A code has 8 digits, works once, for 10 minutes and 5 tries, and
   only in the browser that asked for it. The database keeps hashes of codes and session tokens.
   The queue keeps each email, code included, for about a day after it is sent.
+- **A passkey needs the device and its owner.** Every use asks for a fingerprint, face or PIN.
+  The database holds only public keys. Adding one sends an email, and the code by email always
+  remains as the way back in. Passkeys belong to the host in `BASALGO_PUBLIC_URL`: if it
+  changes, people add them again.
 - **Outside accounts are recognised by issuer and subject, never by email.** The first time, an
   address the provider does not vouch for is confirmed with a code. Without that, anyone who
   runs a Microsoft tenant could write your address in it and enter as you.
 - **Redis only counts.** It holds rate limits. When it is down, people who are signed in keep
   working without limits, and new sign-ins stop with a 503.
-- **Pages are HTML from Go.** There is no JavaScript, and the security policy forbids it.
+- **Pages are HTML from Go.** The only script is the one that passkeys need, and the
+  security policy refuses any that this server did not send. Without it, everything else works.
 - **API and worker are separate processes.** The API writes a row and its job in one
   transaction, so neither exists without the other. The worker runs the job. Each can stop,
   restart or scale alone. The queue is [River](https://riverqueue.com), on Postgres.
@@ -106,7 +111,7 @@ again with every feature.
 | `BASALGO_DB_MIGRATE_URL` | required by `migrate` | as `basalgo_migrate` |
 | `BASALGO_DB_BOOTSTRAP_URL` | empty | superuser; lets `migrate` create the two roles |
 | `BASALGO_REDIS_URL` | required by `api` | `redis://` or `rediss://` |
-| `BASALGO_PUBLIC_URL` | required by `api` | `https://` and the host people open; plain HTTP only on localhost |
+| `BASALGO_PUBLIC_URL` | required by `api` | `https://` and the name people open, not an IP address; plain HTTP only on localhost |
 | `BASALGO_PROXY_HOPS` | `0` | proxies in front of the API that append to `X-Forwarded-For`. If wrong, rate limits by address are wrong |
 | `BASALGO_SMTP_URL` | required by `worker` | `smtps://user:pass@host` or `smtp://user:pass@host:587`, both with TLS |
 | `BASALGO_MAIL_FROM` | required by `worker` | `Name <address>` |
