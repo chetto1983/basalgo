@@ -50,8 +50,11 @@ restarts=$(k get pods -o jsonpath='{.items[*].status.containerStatuses[*].restar
 [ "$((restarts))" = 0 ] || fail "pods restarted during the install"
 
 step "a person signs in over HTTPS"
-for _ in $(seq 120); do [ "$(status "https://$host/login")" = 200 ] && break; sleep 0.5; done
-[ "$(status "http://$host/login")" = 301 ] || fail "plain HTTP is not redirected"
+# K3s replaces Traefik some time after our settings arrive. Until then the old one answers, over
+# HTTPS too: only the redirect tells them apart.
+served() { [ "$(status "http://$host/login")" = 301 ] && [ "$(status "https://$host/login")" = 200 ]; }
+for _ in $(seq 120); do served && break; sleep 0.5; done
+served || fail "no page over HTTPS, or plain HTTP is not redirected"
 [ "$(status "https://$host/login" -d email=anna@example.com -H 'X-Forwarded-For: 6.6.6.6')" = 303 ] || fail "no code requested"
 seen=$(k exec deploy/redis -- redis-cli --scan)
 if grep -qE '6\.6\.6\.6|10\.42\.' <<<"$seen"; then fail "the limits do not count the visitor's address: $seen"; fi
