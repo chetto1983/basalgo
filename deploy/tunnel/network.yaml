@@ -1,0 +1,28 @@
+# Only the tunnel reaches the API, so the last address in X-Forwarded-For is always the one that
+# Cloudflare saw.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: api-from-tunnel}
+spec:
+  podSelector: {matchLabels: {app: api}}
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: tunnel}}}]
+      ports: [{port: http}]
+---
+# What the tunnel publishes is decided in Cloudflare's dashboard. Whoever gets in there must not
+# reach the database, the cluster or the network around this server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: tunnel}
+spec:
+  podSelector: {matchLabels: {app: tunnel}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: api}}}]
+      ports: [{port: http}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    # Cloudflare's own port.
+    - ports: [{port: 7844, protocol: UDP}, {port: 7844, protocol: TCP}]

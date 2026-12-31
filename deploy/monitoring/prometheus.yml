@@ -12,6 +12,7 @@ scrape_configs:
     honor_labels: true
     static_configs: [{targets: [kube-state:8080]}]
   - job_name: traefik
-    static_configs: [{targets: [traefik-metrics.kube-system:9100]}]
+    # By name, because behind a tunnel there is no Traefik and nothing to measure.
+    dns_sd_configs: [{names: [traefik-metrics.kube-system], type: A, port: 9100}]
     # Of about a thousand series, the one the rules use.
     metric_relabel_configs: [{source_labels: [__name__], regex: traefik_tls_certs_not_after, action: keep}]

@@ -79,7 +79,9 @@ func Render(w http.ResponseWriter, r *http.Request, status int, page *template.T
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Cache-Control", "no-store")
+	// Without no-transform Cloudflare hides every email address in the page behind a script of its
+	// own, which the policy below refuses.
+	h.Set("Cache-Control", "no-store, no-transform")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("X-Content-Type-Options", "nosniff")

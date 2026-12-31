@@ -20,7 +20,7 @@ smoke: image
 load: image
 	bash scripts/load.sh
 
-k3s: image ## the manifests on a disposable K3S in Docker
+k3s: ## the manifests on a disposable K3S in Docker
 	bash scripts/k3s.sh
 
 rules: ## the alerts, against invented metrics

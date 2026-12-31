@@ -1,0 +1,7 @@
+# For a server that the internet cannot reach, behind the NAT of its provider: Cloudflare is the
+# door instead of Traefik. scripts/new_deployment.sh adds it when asked for a tunnel.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [tunnel.yaml, network.yaml]
+labels:
+  - pairs: {app.kubernetes.io/part-of: basalgo}

@@ -11,7 +11,7 @@ ns=$(sed -n 's/^namespace: //p' "$target/kustomization.yaml")
 k() { kubectl -n "$ns" "$@"; }
 
 sed -i "s/newTag: .*}/newTag: \"$version\"}/" "$target/kustomization.yaml"
-kubectl apply -f "$target/traefik.yaml"
+[ ! -e "$target/traefik.yaml" ] || kubectl apply -f "$target/traefik.yaml"
 k delete job migrate --ignore-not-found
 kubectl apply -k "$target" -l after!=migrate
 k rollout status statefulset/postgres --timeout 5m
