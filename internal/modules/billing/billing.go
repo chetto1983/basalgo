@@ -90,6 +90,9 @@ func Module(cfg config.Stripe) (module.Module, error) {
 	}
 	seller := newSeller(cfg)
 	m.Routes = func(d module.Deps) []httpapi.Route { return routes(d, seller, cfg.WebhookSecret) }
+	m.Forget = func(ctx context.Context, pool *pgxpool.Pool, tenantID string) error {
+		return books{pool, seller}.forget(ctx, tenantID)
+	}
 	m.Jobs = func(workers *river.Workers, pool *pgxpool.Pool) {
 		river.AddWorker(workers, &syncer{books: books{pool, seller}})
 		river.AddWorker(workers, &checker{pool: pool})

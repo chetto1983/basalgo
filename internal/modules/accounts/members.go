@@ -32,12 +32,16 @@ type companyView struct {
 	Members     []member
 	Invitations []invited
 	Problem     string
+	DeleteAfter *time.Time
 	// Billing is whether plans are sold here.
 	Billing bool
 }
 
 // CanManage lets the template hide what the server would refuse anyway.
 func (v companyView) CanManage() bool { return v.Company.Role.Includes(auth.Admin) }
+
+// CanRead is for the pages that managers and support may open.
+func (v companyView) CanRead() bool { return v.CanManage() || v.Company.Role == auth.Support }
 
 // IsOwner is CanManage for what only an owner may do.
 func (v companyView) IsOwner() bool { return v.Company.Role.Includes(auth.Owner) }
@@ -49,13 +53,16 @@ func (h handler) showCompany(w http.ResponseWriter, r *http.Request) {
 func (h handler) renderCompany(w http.ResponseWriter, r *http.Request, status int, problem string) {
 	v := companyView{Company: auth.From(r.Context()).Tenant, Problem: problem, Billing: h.seats != nil}
 	err := auth.InTx(r.Context(), h.Pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(r.Context(), `SELECT delete_after FROM accounts.tenants WHERE id = $1`, v.Company.ID).Scan(&v.DeleteAfter); err != nil {
+			return err
+		}
 		rows, err := tx.Query(r.Context(), `
 			SELECT u.id::text, u.name, u.email, m.role FROM accounts.members m JOIN accounts.users u ON u.id = m.user_id
 			WHERE m.tenant_id = $1 ORDER BY u.email LIMIT 500`, v.Company.ID)
 		if err != nil {
 			return err
 		}
-		if v.Members, err = pgx.CollectRows(rows, pgx.RowToStructByPos[member]); err != nil || !v.CanManage() {
+		if v.Members, err = pgx.CollectRows(rows, pgx.RowToStructByPos[member]); err != nil || !v.CanRead() {
 			return err
 		}
 		rows, err = tx.Query(r.Context(), `
@@ -259,6 +266,11 @@ type problem string
 
 func (p problem) Error() string { return string(p) }
 
+func asProblem(err error) (string, bool) {
+	p, ok := errors.AsType[problem](err)
+	return string(p), ok
+}
+
 func (h handler) change(w http.ResponseWriter, r *http.Request, fn func(context.Context, pgx.Tx, *auth.Tenant) error) {
 	if id := r.PathValue("id"); id != "" && !auth.IsUUID(id) {
 		notFound(w, r)
@@ -270,8 +282,8 @@ func (h handler) change(w http.ResponseWriter, r *http.Request, fn func(context.
 }
 
 func (h handler) finish(w http.ResponseWriter, r *http.Request, err error, next string) {
-	if p, ok := errors.AsType[problem](err); ok {
-		h.renderCompany(w, r, http.StatusUnprocessableEntity, string(p))
+	if p, ok := asProblem(err); ok {
+		h.renderCompany(w, r, http.StatusUnprocessableEntity, p)
 		return
 	}
 	switch {

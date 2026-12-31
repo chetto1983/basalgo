@@ -31,7 +31,7 @@ func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 func TestFullProcessRefusesInsteadOfQueueingForever(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan struct{})
-	h := newServer(t, 1, prometheus.NewRegistry(), Route{"GET /slow", Public, func(w http.ResponseWriter, _ *http.Request) {
+	h := newServer(t, 1, prometheus.NewRegistry(), Route{Pattern: "GET /slow", Access: Public, Handler: func(w http.ResponseWriter, _ *http.Request) {
 		entered <- struct{}{}
 		<-release
 		w.WriteHeader(http.StatusNoContent)
@@ -61,7 +61,7 @@ func TestFullProcessRefusesInsteadOfQueueingForever(t *testing.T) {
 }
 
 func TestSlowUploadHoldsNoSlot(t *testing.T) {
-	h := newServer(t, 1, prometheus.NewRegistry(), Route{"POST /x", Public, func(w http.ResponseWriter, _ *http.Request) {}})
+	h := newServer(t, 1, prometheus.NewRegistry(), Route{Pattern: "POST /x", Access: Public, Handler: func(w http.ResponseWriter, _ *http.Request) {}})
 	body, upload := io.Pipe()
 	slow := make(chan int)
 	go func() {
@@ -83,7 +83,7 @@ func TestSlowUploadHoldsNoSlot(t *testing.T) {
 
 func TestPanicAnswers500AndReleasesTheSlot(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	h := newServer(t, 1, registry, Route{"GET /panic", Public, func(http.ResponseWriter, *http.Request) { panic("boom") }})
+	h := newServer(t, 1, registry, Route{Pattern: "GET /panic", Access: Public, Handler: func(http.ResponseWriter, *http.Request) { panic("boom") }})
 	for range 2 {
 		rec := do(h, "GET", "/panic", "")
 		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "boom") {
@@ -106,7 +106,7 @@ func TestUnknownPathsShareOneSeries(t *testing.T) {
 }
 
 func TestBodyLimit(t *testing.T) {
-	h := newServer(t, 1, prometheus.NewRegistry(), Route{"POST /x", Public, func(http.ResponseWriter, *http.Request) {}})
+	h := newServer(t, 1, prometheus.NewRegistry(), Route{Pattern: "POST /x", Access: Public, Handler: func(http.ResponseWriter, *http.Request) {}})
 	if code := do(h, "POST", "/x", strings.Repeat("a", maxBody)).Code; code != http.StatusOK {
 		t.Errorf("body at the limit = %d", code)
 	}

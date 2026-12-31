@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/mail"
 	"net/url"
 	"os"
 	"regexp"
@@ -33,6 +34,8 @@ type Config struct {
 
 	// OIDC lists the providers people may sign in with. Only the API uses it.
 	OIDC []OIDCProvider
+	// Operators are the addresses of those who run the product. Only the API uses them.
+	Operators []string
 	// Stripe is read by the API and the worker. Without a key nothing is sold.
 	Stripe Stripe
 
@@ -83,6 +86,7 @@ func Load(getenv func(string) string) (Config, error) {
 		MailFrom:          getenv("BASALGO_MAIL_FROM"),
 		PublicURL:         r.publicURL("BASALGO_PUBLIC_URL"),
 		OIDC:              r.providers("BASALGO_OIDC"),
+		Operators:         r.addresses("BASALGO_OPERATORS"),
 		Stripe:            r.stripe(),
 		ProxyHops:         r.integer("BASALGO_PROXY_HOPS", 0, 0),
 		HTTPAddr:          r.text("BASALGO_HTTP_ADDR", ":8080"),
@@ -149,6 +153,22 @@ func (r *reader) providers(key string) []OIDCProvider {
 			r.errs = append(r.errs, fmt.Errorf("%sISSUER must be an https URL", prefix))
 		}
 		found = append(found, p)
+	}
+	return found
+}
+
+func (r *reader) addresses(key string) []string {
+	var found []string
+	for raw := range strings.SplitSeq(r.getenv(key), ",") {
+		address := strings.ToLower(strings.TrimSpace(raw))
+		if address == "" {
+			continue
+		}
+		if parsed, err := mail.ParseAddress(address); err != nil || parsed.Address != address {
+			r.errs = append(r.errs, fmt.Errorf("%s must list email addresses", key))
+			return nil
+		}
+		found = append(found, address)
 	}
 	return found
 }

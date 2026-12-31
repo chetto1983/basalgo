@@ -2,6 +2,7 @@ package config
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,5 +124,18 @@ func TestOIDCProviders(t *testing.T) {
 		if _, err := Load(env(bad)); err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("%s=%q: %v", key, value, err)
 		}
+	}
+}
+
+func TestOperators(t *testing.T) {
+	load := func(v string) ([]string, error) {
+		cfg, err := Load(func(key string) string { return map[string]string{"BASALGO_OPERATORS": v}[key] })
+		return cfg.Operators, err
+	}
+	if got, err := load(" Anna@Example.com, bruno@example.com,"); err != nil || !slices.Equal(got, []string{"anna@example.com", "bruno@example.com"}) {
+		t.Errorf("operators = %v, %v", got, err)
+	}
+	if got, err := load("anna"); err == nil {
+		t.Errorf("accepted %v", got)
 	}
 }

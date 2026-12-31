@@ -18,7 +18,7 @@ import (
 func TestPlanLimitsPeople(t *testing.T) {
 	d := dbtest.Migrated(t, module.Schemas(enabled)...)
 	pool, owner := dbtest.Open(t, d.App), dbtest.Open(t, d.Migrate)
-	api := apitest.New(t, pool, modules.Sessions(pool), apitest.Unlimited{}, enabled...)
+	api := apitest.New(t, pool, modules.Sessions(pool, nil), apitest.Unlimited{}, enabled...)
 	anna := apitest.SignIn(t, api, pool, "anna@example.com")
 	company := "/c/" + anna.CreateCompany(t, "Acme")
 	invite := func(name string) int {
@@ -47,7 +47,7 @@ func TestPlanLimitsPeople(t *testing.T) {
 
 	// Where nothing is sold, nothing is limited.
 	free := must(modules.Enabled(config.Config{}))
-	anna.API = apitest.New(t, pool, modules.Sessions(pool), apitest.Unlimited{}, free...)
+	anna.API = apitest.New(t, pool, modules.Sessions(pool, nil), apitest.Unlimited{}, free...)
 	if _, err := owner.Exec(context.Background(), `DELETE FROM billing.companies`); err != nil {
 		t.Fatal(err)
 	}

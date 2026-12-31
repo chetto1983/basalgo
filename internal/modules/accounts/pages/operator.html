@@ -1,0 +1,12 @@
+{{define "title"}}Companies{{end}}
+{{define "main"}}<h1>Companies</h1>
+{{with .Data.Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
+<form class="inline fill" method="get" action="/operator">
+<input name="search" type="search" aria-label="Part of a name, or the email address of a member" placeholder="Part of a name, or a member's email" maxlength="254" value="{{.Data.Search}}">
+<button class="primary">Search</button>
+</form>
+<p class="muted">The 50 newest that match. Opening one lets you read it for an hour and change nothing. The company sees your address and your reason in its activity.</p>
+{{with .Data.Companies}}<ul class="rows">{{range .}}<li><span class="who">{{.Name}}<span class="muted">{{.Slug}}, {{.Members}} {{if eq .Members 1}}person{{else}}people{{end}}, since {{.CreatedAt.UTC.Format "2 January 2006"}}</span>{{with .DeleteAfter}}<span class="error">to be deleted on {{.UTC.Format "2 January 2006"}}</span>{{end}}</span>
+{{if .SupportUntil}}<span class="actions"><a href="/c/{{.Slug}}">Open until {{.SupportUntil.UTC.Format "15:04"}} UTC</a>
+<form method="post" action="/operator/companies/{{.ID}}/support/close"><button aria-label="Close access to {{.Name}}">Close</button></form></span>{{else}}<form class="inline" method="post" action="/operator/companies/{{.ID}}/support">
+<input name="reason" aria-label="Reason to open {{.Name}}" placeholder="Reason" required maxlength="200"><button aria-label="Open {{.Name}}">Open</button></form>{{end}}</li>{{end}}</ul>{{else}}<p class="muted">No company matches.</p>{{end}}{{end}}

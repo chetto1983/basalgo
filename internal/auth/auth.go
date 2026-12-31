@@ -21,6 +21,9 @@ const (
 	Owner  Role = "owner"
 	Admin  Role = "admin"
 	Member Role = "member"
+	// Support is an operator who looks into the company for a while. It includes no other
+	// role: the HTTP layer lets it read, and its transactions cannot write.
+	Support Role = "support"
 )
 
 // Includes reports whether r may do what needs role other.
@@ -38,7 +41,9 @@ type Tenant struct {
 // Principal is a signed-in person. Tenant is set only on routes that name one.
 type Principal struct {
 	SessionID, UserID, Email, Name string
-	Tenant                         *Tenant
+	// Operator is one of those who run the product.
+	Operator bool
+	Tenant   *Tenant
 }
 
 type key struct{}
@@ -64,12 +69,16 @@ func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error 
 	scope := Scope{UserID: p.UserID}
 	if p.Tenant != nil {
 		scope.TenantID = p.Tenant.ID
+		scope.readOnly = p.Tenant.Role == Support
 	}
 	return scope.InTx(ctx, pool, fn)
 }
 
 // Scope names whom a transaction acts for, where there is no request: jobs and sign-in.
-type Scope struct{ UserID, TenantID string }
+type Scope struct {
+	UserID, TenantID string
+	readOnly         bool
+}
 
 var uuid = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
@@ -80,6 +89,9 @@ func IsUUID(s string) bool { return uuid.MatchString(s) }
 func (s Scope) InTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error {
 	var begin strings.Builder
 	begin.WriteString("BEGIN")
+	if s.readOnly {
+		begin.WriteString(" READ ONLY")
+	}
 	for name, id := range map[string]string{"user_id": s.UserID, "tenant_id": s.TenantID} {
 		if id == "" {
 			continue // the policies read an unset variable as nobody

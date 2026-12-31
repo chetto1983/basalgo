@@ -46,6 +46,12 @@ id=$(as anna -f "$pings" -d '{"message":"smoke"}' | sed 's/.*"id":"\([^"]*\)".*/
 sleep 2
 if processed "$id"; then fail "a job ran while the worker was stopped"; fi
 
+# The company's data leaves as a ZIP that opens, with the row above in it.
+as anna -f -o "$work/export.zip" -X POST localhost:8080/c/acme/export
+python3 -c 'import json, sys, zipfile; assert json.load(zipfile.ZipFile(sys.argv[1]).open("pings/pings.json"))[0]["message"] == "smoke"' \
+  "$work/export.zip" || fail "the export lacks the company's data"
+[ "$(status bruno -X POST localhost:8080/c/acme/export)" = 404 ] || fail "another person exports the company"
+
 docker compose start worker
 for _ in $(seq 40); do processed "$id" && break; sleep 0.5; done
 processed "$id" || fail "the worker never ran the job"

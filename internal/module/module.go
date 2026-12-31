@@ -3,6 +3,7 @@
 package module
 
 import (
+	"context"
 	"io/fs"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,12 +29,16 @@ type Module struct {
 	// Name is also the module's Postgres schema.
 	Name string
 	// Migrations holds NNNN_name.up.sql files that create objects in that schema only. A
-	// table with a tenant_id must enable row-level security: a test checks it.
+	// table with a tenant_id must enable row-level security, and is exported and deleted with
+	// its company: a test checks it.
 	Migrations fs.FS
 	// Routes runs in the API process.
 	Routes func(Deps) []httpapi.Route
 	// Jobs runs in the worker process.
 	Jobs func(workers *river.Workers, pool *pgxpool.Pool)
+	// Forget deletes what the module keeps about a company outside our database, before the
+	// company's rows go. It may run twice.
+	Forget func(ctx context.Context, pool *pgxpool.Pool, tenantID string) error
 	// Periodic jobs are inserted by one worker, however many there are.
 	Periodic []*river.PeriodicJob
 }

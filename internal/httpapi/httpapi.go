@@ -37,6 +37,8 @@ type Route struct {
 	Pattern string
 	Access  Access
 	Handler http.HandlerFunc
+	// Timeout replaces the usual 5 seconds. Such a request keeps one of the slots all along.
+	Timeout time.Duration
 }
 
 // Config is what the HTTP layer needs.
@@ -103,14 +105,13 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
-	defer cancel()
-	r = r.WithContext(context.WithValue(ctx, addressKey{}, resolveAddress(r, s.proxyHops)))
+	r = r.WithContext(context.WithValue(r.Context(), addressKey{}, resolveAddress(r, s.proxyHops)))
 
 	start := time.Now()
 	rec := &recorder{ResponseWriter: w}
 	defer func() {
-		if p := recover(); p != nil {
+		p := recover()
+		if p != nil && p != http.ErrAbortHandler {
 			slog.Error("panic in handler", "route", r.Pattern, "panic", p, "stack", string(debug.Stack()))
 			if rec.status == 0 {
 				WriteError(rec, r, http.StatusInternalServerError, "internal", "Internal error.")
@@ -122,9 +123,12 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			route = "none"
 		}
 		s.latency.WithLabelValues(route, strconv.Itoa(rec.status)).Observe(time.Since(start).Seconds())
+		if p == http.ErrAbortHandler {
+			panic(p) // the server breaks the connection
+		}
 	}()
 
-	if !s.acquire(ctx) {
+	if !s.acquire(r.Context()) {
 		rec.Header().Set("Retry-After", "1")
 		WriteError(rec, r, http.StatusServiceUnavailable, "overloaded", "Too many requests in progress. Retry shortly.")
 		return

@@ -22,4 +22,10 @@
 <h2>Where you are signed in</h2>
 {{$current := .User.SessionID}}
 <ul class="rows">{{range .Data.Sessions}}<li><span class="who">{{.Device}}<span class="muted">since {{.CreatedAt.UTC.Format "2 January 2006, 15:04"}} UTC</span></span>{{if eq .ID $current}}<span class="muted">this one</span>{{end}}</li>{{end}}</ul>
-{{if gt (len .Data.Sessions) 1}}<form method="post" action="/account/sign-out-others"><p><button class="danger">Sign out everywhere else</button></p></form>{{end}}{{end}}
+{{if gt (len .Data.Sessions) 1}}<form method="post" action="/account/sign-out-others"><p><button class="danger">Sign out everywhere else</button></p></form>{{end}}
+<h2>Delete your account</h2>
+<p class="muted">This happens at once and cannot be undone. Your companies stay, with the record of what you did there.</p>
+<form class="inline fill" method="post" action="/account/delete">
+<input name="email" type="email" aria-label="Type your email address to confirm" placeholder="Type your email address to confirm" required maxlength="254" autocomplete="off">
+<button class="danger">Delete my account</button>
+</form>{{end}}

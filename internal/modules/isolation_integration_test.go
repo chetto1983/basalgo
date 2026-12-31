@@ -57,7 +57,7 @@ func request(pattern, slug, id string) *http.Request {
 
 func TestOutsidersReachNothing(t *testing.T) {
 	pool := dbtest.Open(t, dbtest.Migrated(t, module.Schemas(enabled)...).App)
-	api := apitest.New(t, pool, modules.Sessions(pool), apitest.Unlimited{}, enabled...)
+	api := apitest.New(t, pool, modules.Sessions(pool, nil), apitest.Unlimited{}, enabled...)
 	anna := apitest.SignIn(t, api, pool, "anna@example.com")
 	slug := anna.CreateCompany(t, "Acme")
 	bruno := apitest.SignIn(t, api, pool, "bruno@example.com")
@@ -93,13 +93,16 @@ func TestDatabaseShowsOnlyTheCompanyInScope(t *testing.T) {
 	ctx := context.Background()
 	d := dbtest.Migrated(t, module.Schemas(enabled)...)
 	pool, owner := dbtest.Open(t, d.App), dbtest.Open(t, d.Migrate)
-	api := apitest.New(t, pool, modules.Sessions(pool), apitest.Unlimited{}, enabled...)
+	api := apitest.New(t, pool, modules.Sessions(pool, nil), apitest.Unlimited{}, enabled...)
 
 	for _, name := range []string{"anna", "bruno"} {
 		b := apitest.SignIn(t, api, pool, name+"@example.com")
 		slug := b.CreateCompany(t, name)
 		b.Post("/c/"+slug+"/invitations", "email", "guest-of-"+name+"@example.com", "role", "member")
-		if _, err := owner.Exec(ctx, `INSERT INTO billing.companies (tenant_id) SELECT id FROM accounts.tenants WHERE slug = $1`, slug); err != nil {
+		if _, err := owner.Exec(ctx, `
+			WITH company AS (SELECT id FROM accounts.tenants WHERE slug = $1),
+			     support AS (INSERT INTO accounts.support SELECT c.id, u.id, 'x', now() + interval '1 hour' FROM company c, accounts.users u)
+			INSERT INTO billing.companies (tenant_id) SELECT id FROM company`, slug); err != nil {
 			t.Fatal(err)
 		}
 		r := httptest.NewRequest("POST", "/v1/companies/"+slug+"/pings", strings.NewReader(`{"message":"x"}`))
@@ -122,10 +125,10 @@ func TestDatabaseShowsOnlyTheCompanyInScope(t *testing.T) {
 		names = append(names, m.Name)
 	}
 	rows, err := owner.Query(ctx, `
-		SELECT n.nspname || '.' || c.relname, c.relrowsecurity,
+		SELECT n.nspname || '.' || c.relname, c.relrowsecurity OR coalesce('security_invoker=true' = ANY(c.reloptions), false),
 		       EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id')
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE c.relkind IN ('r', 'p') AND n.nspname = ANY($1) AND c.relname <> 'schema_migrations'`, names)
+		WHERE c.relkind IN ('r', 'p', 'v') AND n.nspname = ANY($1) AND c.relname <> 'schema_migrations'`, names)
 	if err != nil {
 		t.Fatal(err)
 	}

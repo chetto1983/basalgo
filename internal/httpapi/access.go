@@ -22,6 +22,8 @@ const (
 	undeclared Access = iota
 	Public
 	SignedIn
+	// Operator is for those who run the product. To anyone else the route does not exist.
+	Operator
 	Member
 	Admin
 	Owner
@@ -51,6 +53,20 @@ var (
 // when the session is valid, otherwise for the address. That is one trip to Redis, not two.
 func (s *server) guard(route Route) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		timeout := requestTimeout
+		if route.Timeout > 0 {
+			timeout = route.Timeout
+			// The server's own deadlines are shorter. When the one for reading passes, the
+			// server takes the caller for gone, even though it has the whole request.
+			conn, until := http.NewResponseController(w), time.Now().Add(timeout)
+			if err := errors.Join(conn.SetReadDeadline(until), conn.SetWriteDeadline(until)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				Fail(w, r, err)
+				return
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		r = r.WithContext(ctx)
 		if route.Access == Public {
 			if s.within(w, r, perAddress, ClientAddress(r)) {
 				route.Handler(w, r)
@@ -75,13 +91,18 @@ func (s *server) guard(route Route) http.HandlerFunc {
 		if !s.within(w, r2, perUser, p.UserID) {
 			return
 		}
+		if route.Access == Operator && !p.Operator {
+			WriteError(w, r2, http.StatusNotFound, "not_found", "This page does not exist.")
+			return
+		}
 		if role := needs[route.Access]; role != "" {
 			if p.Tenant == nil {
 				// The same answer as for a company that does not exist.
 				WriteError(w, r2, http.StatusNotFound, "not_found", "There is no such company, or you are not a member.")
 				return
 			}
-			if !p.Tenant.Role.Includes(role) {
+			reads := p.Tenant.Role == auth.Support && route.Access != Owner && strings.HasPrefix(route.Pattern, "GET ")
+			if !p.Tenant.Role.Includes(role) && !reads {
 				WriteError(w, r2, http.StatusForbidden, "forbidden", "Your role in this company does not allow this.")
 				return
 			}

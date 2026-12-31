@@ -85,7 +85,7 @@ func API(ctx context.Context, cfg config.Config) error {
 	}
 	handler, err := httpapi.New(httpapi.Config{
 		Routes: routes, MaxInFlight: cfg.MaxInFlight, Metrics: p.metrics, Limits: limits,
-		Sessions: modules.Sessions(p.pool), SessionCookie: modules.SessionCookie(cfg.PublicURL),
+		Sessions: modules.Sessions(p.pool, cfg.Operators), SessionCookie: modules.SessionCookie(cfg.PublicURL),
 		ProxyHops: cfg.ProxyHops,
 	})
 	if err != nil {

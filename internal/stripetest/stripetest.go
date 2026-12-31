@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +33,7 @@ type Account struct {
 
 	mu            sync.Mutex
 	customers     int
+	deleted       []string
 	subscriptions map[string][]map[string]any
 	checkout      url.Values
 }
@@ -49,6 +51,16 @@ func New(t *testing.T) *Account {
 	mux.HandleFunc("POST /v1/customers", func(w http.ResponseWriter, _ *http.Request) {
 		a.customers++
 		answer(w, map[string]any{"id": fmt.Sprintf("cus_%d", a.customers)})
+	})
+	mux.HandleFunc("DELETE /v1/customers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if slices.Contains(a.deleted, id) {
+			w.WriteHeader(http.StatusNotFound)
+			answer(w, map[string]any{"error": map[string]any{"type": "invalid_request_error", "code": "resource_missing"}})
+			return
+		}
+		a.deleted = append(a.deleted, id)
+		answer(w, map[string]any{"id": id, "deleted": true})
 	})
 	mux.HandleFunc("POST /v1/checkout/sessions", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
@@ -76,6 +88,13 @@ func (a *Account) Customers() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.customers
+}
+
+// Deleted lists the customers that were deleted.
+func (a *Account) Deleted() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.deleted)
 }
 
 // Checkout returns what the last checkout was created with.

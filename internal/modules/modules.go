@@ -24,15 +24,23 @@ func Enabled(cfg config.Config) ([]module.Module, error) {
 	if sales.Routes != nil {
 		seats = billing.Seats
 	}
-	enabled := []module.Module{accounts.Module(cfg.OIDC, seats), sales}
+	features := []module.Module{sales}
 	if cfg.DemoEnabled {
-		enabled = append(enabled, pings.Module())
+		features = append(features, pings.Module())
 	}
-	return enabled, nil
+	o := accounts.Options{Providers: cfg.OIDC, Seats: seats}
+	for _, m := range features {
+		if m.Forget != nil {
+			o.Outside = append(o.Outside, m.Forget)
+		}
+	}
+	return append([]module.Module{accounts.Module(o)}, features...), nil
 }
 
 // Sessions is how the HTTP layer learns who is asking.
-func Sessions(pool *pgxpool.Pool) httpapi.Authenticator { return accounts.Sessions{Pool: pool} }
+func Sessions(pool *pgxpool.Pool, operators []string) httpapi.Authenticator {
+	return accounts.Sessions{Pool: pool, Operators: operators}
+}
 
 // SessionCookie is the cookie Sessions reads its token from.
 func SessionCookie(publicURL string) string { return accounts.SessionCookie(publicURL) }

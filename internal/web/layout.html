@@ -11,10 +11,12 @@
 <header>
 <a class="brand" href="/">{{product}}</a>
 {{with .User}}<nav>
-<a href="/account">{{if .Name}}{{.Name}}{{else}}{{.Email}}{{end}}</a>
+{{if .Operator}}<a href="/operator">Companies</a>
+{{end}}<a href="/account">{{if .Name}}{{.Name}}{{else}}{{.Email}}{{end}}</a>
 <form method="post" action="/logout"><button class="link">Sign out</button></form>
 </nav>{{end}}
 </header>
-<main>{{template "main" .}}</main>
+{{with .User}}{{with .Tenant}}{{if eq .Role "support"}}<p class="banner">Support access to {{.Name}}: you can read, not change.</p>
+{{end}}{{end}}{{end}}<main>{{template "main" .}}</main>
 </body>
 </html>

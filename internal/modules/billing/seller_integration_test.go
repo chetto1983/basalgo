@@ -40,6 +40,9 @@ func TestStripeKnowsOurRequests(t *testing.T) {
 			t.Errorf("portal = %q, %v", to, err)
 		}
 	}
+	if err := newSeller(cfg).deleteCustomer(ctx, "cus_1"); err != nil {
+		t.Errorf("delete customer: %v", err)
+	}
 	for _, err := range newSeller(cfg).stripe.V1Subscriptions.List(ctx, &stripe.SubscriptionListParams{Customer: stripe.String("cus_1")}).All(ctx) {
 		if err != nil {
 			t.Errorf("subscriptions: %v", err)

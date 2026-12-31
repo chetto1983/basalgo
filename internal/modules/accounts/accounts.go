@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -40,21 +41,38 @@ func sub(dir string) fs.FS {
 	return f
 }
 
-// Module returns the feature. People can also sign in with the given providers. Without a
-// SeatLimit companies grow as they like.
-func Module(providers []config.OIDCProvider, seats SeatLimit) module.Module {
+// Options is what the feature needs from outside. All of it is optional.
+type Options struct {
+	// Providers are other ways to sign in.
+	Providers []config.OIDCProvider
+	// Seats limits how many people a company may have.
+	Seats SeatLimit
+	// Outside runs before a company's rows are deleted.
+	Outside []Forget
+}
+
+// Forget deletes what a module keeps about a company outside our database. It may run twice.
+type Forget func(ctx context.Context, pool *pgxpool.Pool, tenantID string) error
+
+// Module returns the feature.
+func Module(o Options) module.Module {
 	return module.Module{
 		Name:       "accounts",
 		Migrations: sub("migrations"),
-		Routes:     func(d module.Deps) []httpapi.Route { return routes(d, providers, seats) },
+		Routes:     func(d module.Deps) []httpapi.Route { return routes(d, o) },
 		Jobs: func(workers *river.Workers, pool *pgxpool.Pool) {
 			river.AddWorker(workers, &cleaner{pool: pool})
+			river.AddWorker(workers, &dueFinder{pool: pool})
+			river.AddWorker(workers, &eraser{pool: pool, outside: o.Outside})
 		},
 		// On start too: the hour begins again whenever the worker restarts.
-		Periodic: []*river.PeriodicJob{river.NewPeriodicJob(river.PeriodicInterval(time.Hour),
-			func() (river.JobArgs, *river.InsertOpts) { return cleanArgs{}, nil },
-			&river.PeriodicJobOpts{RunOnStart: true})},
+		Periodic: []*river.PeriodicJob{hourly(cleanArgs{}), hourly(findDueArgs{})},
 	}
+}
+
+func hourly(args river.JobArgs) *river.PeriodicJob {
+	return river.NewPeriodicJob(river.PeriodicInterval(time.Hour),
+		func() (river.JobArgs, *river.InsertOpts) { return args, nil }, &river.PeriodicJobOpts{RunOnStart: true})
 }
 
 type handler struct {
@@ -63,18 +81,20 @@ type handler struct {
 	providers                                      []*provider
 	passkeys                                       *webauthn.WebAuthn
 	seats                                          SeatLimit
+	exporting                                      chan struct{} // one at a time
 	signIn, code, home, account, company, activity *template.Template
+	operator                                       *template.Template
 }
 
-func routes(d module.Deps, providers []config.OIDCProvider, seats SeatLimit) []httpapi.Route {
+func routes(d module.Deps, o Options) []httpapi.Route {
 	pages := sub("pages")
 	h := handler{
-		Deps: d, cookies: cookiesFor(d.PublicURL), passkeys: newPasskeys(d.PublicURL), seats: seats,
+		Deps: d, cookies: cookiesFor(d.PublicURL), passkeys: newPasskeys(d.PublicURL), seats: o.Seats, exporting: make(chan struct{}, 1),
 		signIn: web.Page(pages, "sign_in.html"), code: web.Page(pages, "code.html"),
 		home: web.Page(pages, "home.html"), account: web.Page(pages, "account.html"), activity: web.Page(pages, "activity.html"),
-		company: web.Page(pages, "company.html"),
+		company: web.Page(pages, "company.html"), operator: web.Page(pages, "operator.html"),
 	}
-	for _, p := range providers {
+	for _, p := range o.Providers {
 		h.providers = append(h.providers, newProvider(p, d.PublicURL))
 	}
 	return []httpapi.Route{
@@ -97,9 +117,14 @@ func routes(d module.Deps, providers []config.OIDCProvider, seats SeatLimit) []h
 		{Pattern: "POST /account/passkeys", Access: httpapi.SignedIn, Handler: h.addPasskey},
 		{Pattern: "POST /account/passkeys/{id}/remove", Access: httpapi.SignedIn, Handler: h.removePasskey},
 		{Pattern: "POST /account/linked/{id}/remove", Access: httpapi.SignedIn, Handler: h.unlink},
+		{Pattern: "POST /account/delete", Access: httpapi.SignedIn, Handler: h.deleteAccount},
 		{Pattern: "POST /companies", Access: httpapi.SignedIn, Handler: h.createCompany},
 		{Pattern: "POST /invitations/{id}/accept", Access: httpapi.SignedIn, Handler: h.acceptInvitation},
 		{Pattern: "POST /invitations/{id}/decline", Access: httpapi.SignedIn, Handler: h.declineInvitation},
+
+		{Pattern: "GET /operator", Access: httpapi.Operator, Handler: h.showOperator},
+		{Pattern: "POST /operator/companies/{id}/support", Access: httpapi.Operator, Handler: h.openSupport},
+		{Pattern: "POST /operator/companies/{id}/support/close", Access: httpapi.Operator, Handler: h.closeSupport},
 
 		{Pattern: "GET /c/{company}", Access: httpapi.Member, Handler: h.showCompany},
 		{Pattern: "GET /c/{company}/activity", Access: httpapi.Admin, Handler: h.showActivity},
@@ -109,11 +134,18 @@ func routes(d module.Deps, providers []config.OIDCProvider, seats SeatLimit) []h
 		{Pattern: "POST /c/{company}/invitations/{id}/cancel", Access: httpapi.Admin, Handler: h.cancelInvitation},
 		{Pattern: "POST /c/{company}/members/{id}/remove", Access: httpapi.Admin, Handler: h.removeMember},
 		{Pattern: "POST /c/{company}/members/{id}/role", Access: httpapi.Owner, Handler: h.changeRole},
+		{Pattern: "POST /c/{company}/export", Access: httpapi.Owner, Handler: h.export, Timeout: exportTimeout},
+		{Pattern: "POST /c/{company}/delete", Access: httpapi.Owner, Handler: h.scheduleDeletion},
+		{Pattern: "POST /c/{company}/keep", Access: httpapi.Owner, Handler: h.cancelDeletion},
 	}
 }
 
 // Sessions resolves session tokens for the HTTP layer.
-type Sessions struct{ Pool *pgxpool.Pool }
+type Sessions struct {
+	Pool *pgxpool.Pool
+	// Operators are the addresses of those who run the product.
+	Operators []string
+}
 
 // Authenticate implements httpapi.Authenticator.
 func (s Sessions) Authenticate(ctx context.Context, token, slug string) (*auth.Principal, error) {
@@ -132,7 +164,9 @@ func (s Sessions) Authenticate(ctx context.Context, token, slug string) (*auth.P
 	if err != nil {
 		return nil, err
 	}
-	if tenantID != nil {
+	p.Operator = slices.Contains(s.Operators, p.Email)
+	// Whoever stops being an operator loses the access that is still open.
+	if tenantID != nil && (*role != string(auth.Support) || p.Operator) {
 		p.Tenant = &auth.Tenant{ID: *tenantID, Slug: *tenantSlug, Name: *tenantName, Role: auth.Role(*role)}
 	}
 	return &p, nil
@@ -187,10 +221,12 @@ func parseEmail(raw string) (string, bool) {
 }
 
 // parseName accepts one line of text for people and companies.
-func parseName(raw string) (string, bool) {
+func parseName(raw string) (string, bool) { return parseLine(raw, 100) }
+
+func parseLine(raw string, longest int) (string, bool) {
 	name := strings.TrimSpace(raw)
 	n := utf8.RuneCountInString(name)
-	return name, n >= 1 && n <= 100 && utf8.ValidString(name) && !strings.ContainsFunc(name, unicode.IsControl)
+	return name, n >= 1 && n <= longest && utf8.ValidString(name) && !strings.ContainsFunc(name, unicode.IsControl)
 }
 
 func seeOther(w http.ResponseWriter, r *http.Request, path string) {

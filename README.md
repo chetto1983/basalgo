@@ -6,9 +6,10 @@ and an SMTP server.
 
 **What works:** sign-in with a passkey, a code sent by email, or Google, Microsoft and any
 other OpenID Connect provider, companies with owners, admins and members, invitations, a
-record of activity, plans with limits and subscriptions through Stripe, isolation between
-companies enforced by Postgres, and [K3S](deploy/README.md) with HTTPS, backups, restore and
-alerts. **What does not exist yet:** export and deletion of a company's data, a public API. Nobody outside the project has reviewed its security.
+record of activity, plans with limits and subscriptions through Stripe, export and deletion of
+a company's data, an area for those who run the product, isolation between companies enforced by
+Postgres, and [K3S](deploy/README.md) with HTTPS, backups, restore and alerts. **What does not
+exist yet:** a public API. Nobody outside the project has reviewed its security.
 
 ## Try it
 
@@ -39,7 +40,10 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
 - **Its routes say who may call them:** `Public`, `SignedIn`, `Member`, `Admin` or `Owner`. A
   route that does not say stops the start. From `Member` on, the path contains `{company}`.
 - **Its tables carry `tenant_id` and a row-level security policy.** Tests read the module list
-  and fail when a table has no protection or an outsider reaches a route.
+  and fail when a table has no protection or an outsider reaches a route. The export and the
+  deletion of a company find those tables by themselves, so there is nothing to register. Index
+  `tenant_id`, and let references between such tables cascade.
+- **What it keeps elsewhere, it deletes in `Forget`,** as billing does with Stripe's customer.
 - **It scales by process.** API and worker replicas carry all enabled modules.
 
 ## How it works
@@ -56,6 +60,15 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
   one is lost, the worker asks again a day after the period ends. While Stripe is down nobody
   can buy, and everything else works. Plans and their limits are in
   [billing.go](internal/modules/billing/billing.go), prices are in Stripe.
+- **A company can leave with its data.** An owner downloads a ZIP with one JSON file for each
+  table. Rows stream from Postgres to the browser, one export at a time for each API process.
+  Whoever deletes a company has 14 days to change their mind. Then the worker deletes its rows in
+  every module and its customer at Stripe. Backups keep a copy until they expire. A person
+  deletes their own account at once, unless a company would be left without an owner.
+- **Operators look, and leave a trace.** Addresses in `BASALGO_OPERATORS` see the list of
+  companies at `/operator`. To enter one they write a reason, and can read it for an hour.
+  Postgres refuses their writes, and the company sees who came and why in its activity. Whoever
+  reads an operator's inbox can sign in as them, so protect it well.
 - **There are no passwords.** A code has 8 digits, works once, for 10 minutes and 5 tries, and
   only in the browser that asked for it. The database keeps hashes of codes and session tokens.
   The queue keeps each email, code included, for about a day after it is sent.
@@ -76,7 +89,7 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
 - **Jobs run at least once.** Write them so that a second run does no harm.
 - **Overload is refused, not queued.** Each API process works on 96 requests at once. Others
   wait up to 250 ms and then get a 503 with `Retry-After`. Bodies stop at 64 KiB and requests
-  at 5 seconds.
+  at 5 seconds, unless a route sets its own `Timeout`.
 - **The app role owns nothing.** `basalgo_migrate` owns the tables, `basalgo_app` gets only
   what each migration grants. A process started with a role that bypasses row-level security
   refuses to run.
@@ -120,6 +133,7 @@ again with every feature.
 | `BASALGO_DB_BOOTSTRAP_URL` | empty | superuser; lets `migrate` create the two roles |
 | `BASALGO_REDIS_URL` | required by `api` | `redis://` or `rediss://` |
 | `BASALGO_PUBLIC_URL` | required by `api` | `https://` and the name people open, not an IP address; plain HTTP only on localhost |
+| `BASALGO_OPERATORS` | empty | addresses of those who run the product, separated by commas; read by `api` |
 | `BASALGO_PROXY_HOPS` | `0` | proxies in front of the API that append to `X-Forwarded-For`. If wrong, rate limits by address are wrong |
 | `BASALGO_SMTP_URL` | required by `worker` | `smtps://user:pass@host` or `smtp://user:pass@host:587`, both with TLS |
 | `BASALGO_MAIL_FROM` | required by `worker` | `Name <address>` |

@@ -16,6 +16,7 @@ import (
 
 	"github.com/chetto1983/basalgo/internal/audit"
 	"github.com/chetto1983/basalgo/internal/auth"
+	"github.com/chetto1983/basalgo/internal/db"
 	"github.com/chetto1983/basalgo/internal/httpapi"
 )
 
@@ -89,6 +90,22 @@ func (b books) sync(ctx context.Context, tenantID string) error {
 		return audit.Record(ctx, tx, "plan.change",
 			fmt.Sprintf("changed the plan from %s to %s", planOf(before).Name, planOf(now.plan).Name))
 	})
+}
+
+// forget deletes the customer at Stripe, which ends its subscriptions at once. Stripe keeps
+// the invoices.
+func (b books) forget(ctx context.Context, tenantID string) error {
+	var customerID *string
+	err := auth.Scope{TenantID: tenantID}.InTx(ctx, b.pool, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT customer_id FROM billing.companies WHERE tenant_id = $1`, tenantID).Scan(&customerID)
+	})
+	if db.IsNoRows(err) || err == nil && customerID == nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return b.seller.deleteCustomer(ctx, *customerID)
 }
 
 type syncArgs struct {

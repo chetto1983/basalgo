@@ -50,6 +50,19 @@ func (s seller) newCustomer(ctx context.Context, tenantID string) (string, error
 	return c.ID, nil
 }
 
+func (s seller) deleteCustomer(ctx context.Context, id string) error {
+	_, err := s.stripe.V1Customers.Delete(ctx, id, nil)
+	if missing(err) {
+		return nil
+	}
+	return err
+}
+
+func missing(err error) bool {
+	e, ok := errors.AsType[*stripe.Error](err)
+	return ok && e.Code == stripe.ErrorCodeResourceMissing
+}
+
 // prices returns what each paid plan costs today, as text. The amount is the product's
 // default price.
 func (s seller) prices(ctx context.Context) (map[string]string, error) {
@@ -146,7 +159,7 @@ func (s seller) current(ctx context.Context, customerID string) (subscription, e
 	var best *stripe.Subscription
 	paid := 0
 	for candidate, err := range s.stripe.V1Subscriptions.List(ctx, &stripe.SubscriptionListParams{Customer: stripe.String(customerID)}).All(ctx) {
-		if gone, ok := errors.AsType[*stripe.Error](err); ok && gone.Code == stripe.ErrorCodeResourceMissing {
+		if missing(err) {
 			return subscription{}, nil // the customer was deleted, with all it had
 		}
 		if err != nil {

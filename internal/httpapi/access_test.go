@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -20,7 +22,7 @@ func (people) Authenticate(_ context.Context, token, slug string) (*auth.Princip
 	if token == "expired" {
 		return nil, nil
 	}
-	p := &auth.Principal{UserID: token}
+	p := &auth.Principal{UserID: token, Operator: token == "operator" || token == "support"}
 	if slug == "acme" && token != "stranger" {
 		p.Tenant = &auth.Tenant{Slug: slug, Role: auth.Role(token)}
 	}
@@ -44,11 +46,13 @@ func ok(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoCon
 
 func TestWhoMayCall(t *testing.T) {
 	h := newServer(t, 4, prometheus.NewRegistry(),
-		Route{"GET /public", Public, ok},
-		Route{"GET /me", SignedIn, ok},
-		Route{"GET /v1/companies/{company}/member", Member, ok},
-		Route{"GET /v1/companies/{company}/admin", Admin, ok},
-		Route{"GET /v1/companies/{company}/owner", Owner, ok})
+		Route{Pattern: "GET /public", Access: Public, Handler: ok},
+		Route{Pattern: "GET /me", Access: SignedIn, Handler: ok},
+		Route{Pattern: "GET /v1/companies/{company}/member", Access: Member, Handler: ok},
+		Route{Pattern: "GET /v1/companies/{company}/admin", Access: Admin, Handler: ok},
+		Route{Pattern: "GET /v1/companies/{company}/owner", Access: Owner, Handler: ok},
+		Route{Pattern: "POST /v1/companies/{company}/change", Access: Member, Handler: ok},
+		Route{Pattern: "GET /operator", Access: Operator, Handler: ok})
 	const acme, other = "/v1/companies/acme/", "/v1/companies/other/"
 	for _, tc := range []struct {
 		token, path string
@@ -68,8 +72,20 @@ func TestWhoMayCall(t *testing.T) {
 		{"admin", acme + "owner", 403},
 		{"owner", acme + "member", 204},
 		{"owner", acme + "owner", 204},
+		{"owner", "/operator", 404},
+		{"", "/operator", 303},
+		{"operator", "/operator", 204},
+		{"support", acme + "member", 204},
+		{"support", acme + "admin", 204},
+		{"support", acme + "owner", 403},
+		{"support", "POST " + acme + "change", 403},
+		{"member", "POST " + acme + "change", 204},
 	} {
-		r := httptest.NewRequest("GET", tc.path, nil)
+		method, path, ok := strings.Cut(tc.path, " ")
+		if !ok {
+			method, path = "GET", tc.path
+		}
+		r := httptest.NewRequest(method, path, nil)
 		if tc.token != "" {
 			r.AddCookie(&http.Cookie{Name: "session", Value: tc.token})
 		}
@@ -84,8 +100,8 @@ func TestWhoMayCall(t *testing.T) {
 func TestRouteWithoutEnforceableAccessStopsTheStart(t *testing.T) {
 	for name, route := range map[string]Route{
 		"access forgotten":          {Pattern: "GET /x", Handler: ok},
-		"role without a company":    {"GET /x", Admin, ok},
-		"company open to outsiders": {"GET /c/{company}", SignedIn, ok},
+		"role without a company":    {Pattern: "GET /x", Access: Admin, Handler: ok},
+		"company open to outsiders": {Pattern: "GET /c/{company}", Access: SignedIn, Handler: ok},
 	} {
 		if _, err := New(Config{Routes: []Route{route}, MaxInFlight: 1, Metrics: prometheus.NewRegistry()}); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -105,7 +121,7 @@ func TestLimits(t *testing.T) {
 		{&limits{refuse: "user"}, "member", 429},
 		{&limits{down: true}, "member", 204}, // an outage of Redis is not an outage of the product
 	} {
-		h, err := New(Config{Routes: []Route{{"GET /me", SignedIn, ok}}, MaxInFlight: 1, Metrics: prometheus.NewRegistry(),
+		h, err := New(Config{Routes: []Route{{Pattern: "GET /me", Access: SignedIn, Handler: ok}}, MaxInFlight: 1, Metrics: prometheus.NewRegistry(),
 			Sessions: people{}, Limits: tc.limits, SessionCookie: "session"})
 		if err != nil {
 			t.Fatal(err)
@@ -121,7 +137,7 @@ func TestLimits(t *testing.T) {
 }
 
 func TestOtherSitesCannotChangeAnything(t *testing.T) {
-	h := newServer(t, 1, prometheus.NewRegistry(), Route{"POST /x", Public, ok})
+	h := newServer(t, 1, prometheus.NewRegistry(), Route{Pattern: "POST /x", Access: Public, Handler: ok})
 	for site, want := range map[string]int{"cross-site": 403, "same-site": 403, "same-origin": 204} {
 		r := httptest.NewRequest("POST", "/x", nil)
 		r.Header.Set("Sec-Fetch-Site", site)
@@ -162,13 +178,47 @@ func TestResolveAddress(t *testing.T) {
 
 func TestErrorsArePagesForPeopleAndJSONForPrograms(t *testing.T) {
 	h := newServer(t, 1, prometheus.NewRegistry(),
-		Route{"GET /page", Public, func(w http.ResponseWriter, r *http.Request) { WriteError(w, r, 404, "not_found", "Gone <b>.") }},
-		Route{"GET /v1/thing", Public, func(w http.ResponseWriter, r *http.Request) { WriteError(w, r, 404, "not_found", "Gone.") }})
+		Route{Pattern: "GET /page", Access: Public, Handler: func(w http.ResponseWriter, r *http.Request) { WriteError(w, r, 404, "not_found", "Gone <b>.") }},
+		Route{Pattern: "GET /v1/thing", Access: Public, Handler: func(w http.ResponseWriter, r *http.Request) { WriteError(w, r, 404, "not_found", "Gone.") }})
 	page := do(h, "GET", "/page", "")
 	if !strings.Contains(page.Body.String(), "Gone &lt;b&gt;.") || !strings.Contains(page.Body.String(), "<!doctype html>") {
 		t.Errorf("page = %s", page.Body)
 	}
 	if got := do(h, "GET", "/v1/thing", "").Body.String(); got != `{"error":{"code":"not_found","message":"Gone."}}` {
 		t.Errorf("api = %s", got)
+	}
+}
+
+func TestSlowRouteOutlivesTheServersDeadlines(t *testing.T) {
+	h := newServer(t, 1, prometheus.NewRegistry(),
+		Route{Pattern: "POST /slow", Access: Public, Timeout: 5 * time.Second, Handler: func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-time.After(400 * time.Millisecond):
+				w.WriteHeader(http.StatusNoContent)
+			case <-r.Context().Done():
+				t.Error("cut short:", r.Context().Err())
+			}
+		}},
+		Route{Pattern: "POST /broken", Access: Public, Handler: func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("half"))
+			panic(http.ErrAbortHandler)
+		}})
+	server := httptest.NewUnstartedServer(h)
+	server.Config.ReadTimeout, server.Config.WriteTimeout = 100*time.Millisecond, 100*time.Millisecond
+	server.Start()
+	defer server.Close()
+	res, err := http.Post(server.URL+"/slow", "text/plain", strings.NewReader("x"))
+	if err != nil || res.StatusCode != http.StatusNoContent {
+		t.Fatalf("slow = %v, %v", res, err)
+	}
+	_ = res.Body.Close()
+	// A download that fails halfway must not look complete.
+	res, err = http.Post(server.URL+"/broken", "text/plain", nil)
+	if err == nil {
+		_, err = io.ReadAll(res.Body)
+		_ = res.Body.Close()
+	}
+	if err == nil {
+		t.Error("half an answer looks whole")
 	}
 }

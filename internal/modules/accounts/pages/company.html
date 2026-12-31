@@ -1,26 +1,38 @@
 {{define "title"}}{{.Data.Company.Name}}{{end}}
 {{define "main"}}{{$c := .Data.Company}}{{$v := .Data}}{{$me := .User.UserID}}<h1>{{$c.Name}}</h1>
 {{with .Data.Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{with .Data.DeleteAfter}}<p class="error">This company and all its data will be deleted on {{.UTC.Format "2 January 2006"}}.</p>
+{{if $v.IsOwner}}<form method="post" action="/c/{{$c.Slug}}/keep"><p><button class="primary">Keep the company</button></p></form>{{end}}{{end}}
 <h2>Members</h2>
 <ul class="rows">{{range .Data.Members}}<li><span class="who">{{if .Name}}{{.Name}}<span class="muted">{{.Email}}</span>{{else}}{{.Email}}{{end}}</span>
 <span class="actions">{{if $v.IsOwner}}<form class="inline" method="post" action="/c/{{$c.Slug}}/members/{{.ID}}/role">
 <select name="role" aria-label="Role of {{.Email}}"><option{{if eq .Role "owner"}} selected{{end}}>owner</option><option{{if eq .Role "admin"}} selected{{end}}>admin</option><option{{if eq .Role "member"}} selected{{end}}>member</option></select>
 <button aria-label="Save role of {{.Email}}">Save</button></form>{{else}}<span class="muted">{{.Role}}</span>{{end}}
 {{if and (ne .ID $me) (or $v.IsOwner (and $v.CanManage (eq .Role "member")))}}<form method="post" action="/c/{{$c.Slug}}/members/{{.ID}}/remove"><button class="danger" aria-label="Remove {{.Email}}">Remove</button></form>{{end}}</span></li>{{end}}</ul>
-{{if .Data.CanManage}}<p><a href="/c/{{$c.Slug}}/activity">Activity</a>{{if and .Data.Billing .Data.IsOwner}} · <a href="/c/{{$c.Slug}}/billing">Plan and billing</a>{{end}}</p>
+{{if .Data.CanRead}}<p><a href="/c/{{$c.Slug}}/activity">Activity</a>{{if and .Data.Billing .Data.IsOwner}} · <a href="/c/{{$c.Slug}}/billing">Plan and billing</a>{{end}}</p>{{end}}
+{{if .Data.CanManage}}
 <h2>Invite someone</h2>
 <form class="inline fill" method="post" action="/c/{{$c.Slug}}/invitations">
 <input name="email" type="email" aria-label="Email address" placeholder="Email address" required maxlength="254">
 <select name="role" aria-label="Role"><option>member</option><option>admin</option></select>
 <button class="primary">Send invitation</button>
 </form>
-{{with .Data.Invitations}}<h2>Waiting for an answer</h2>
+{{end}}{{with .Data.Invitations}}<h2>Waiting for an answer</h2>
 <ul class="rows">{{range .}}<li><span class="who">{{.Email}}<span class="muted">as {{.Role}}</span></span>
-<form method="post" action="/c/{{$c.Slug}}/invitations/{{.ID}}/cancel"><button class="danger">Cancel</button></form></li>{{end}}</ul>{{end}}
-<h2>Company name</h2>
+{{if $v.CanManage}}<form method="post" action="/c/{{$c.Slug}}/invitations/{{.ID}}/cancel"><button class="danger">Cancel</button></form>{{end}}</li>{{end}}</ul>{{end}}
+{{if .Data.CanManage}}<h2>Company name</h2>
 <form class="inline fill" method="post" action="/c/{{$c.Slug}}/name">
 <input name="name" aria-label="Company name" required maxlength="100" value="{{$c.Name}}">
 <button>Save name</button>
 </form>{{end}}
-<h2>Leave</h2>
+{{if .Data.IsOwner}}<h2>Export</h2>
+<p class="muted">Everything {{$c.Name}} has here, as JSON files in a ZIP.</p>
+<form method="post" action="/c/{{$c.Slug}}/export"><button>Download the data</button></form>{{end}}
+{{if ne $c.Role "support"}}<h2>Leave</h2>
 <form method="post" action="/c/{{$c.Slug}}/leave"><button class="danger">Leave {{$c.Name}}</button></form>{{end}}
+{{if and .Data.IsOwner (not .Data.DeleteAfter)}}<h2>Delete the company</h2>
+<p class="muted">Everyone keeps working for 14 days, and an owner can still change their mind. Then all its data is deleted for good.{{if .Data.Billing}} A subscription ends then too: to avoid another payment before that day, cancel it now under Plan and billing.{{end}}</p>
+<form class="inline fill" method="post" action="/c/{{$c.Slug}}/delete">
+<input name="name" aria-label="Type {{$c.Name}} to confirm" placeholder="Type {{$c.Name}} to confirm" required maxlength="100" autocomplete="off">
+<button class="danger">Delete the company</button>
+</form>{{end}}{{end}}
