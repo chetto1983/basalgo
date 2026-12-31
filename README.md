@@ -6,9 +6,9 @@ and an SMTP server.
 
 **What works:** sign-in with a code sent by email or with Google, Microsoft and any other
 OpenID Connect provider, companies with owners, admins and members,
-invitations, and isolation between companies enforced by Postgres. **What does not exist yet:**
-passkeys, payments, Kubernetes manifests, backups. Nobody outside
-the project has reviewed its security.
+invitations, isolation between companies enforced by Postgres, and [K3S](deploy/README.md) with
+HTTPS, backups, restore and alerts. **What does not exist yet:** passkeys, payments. Nobody
+outside the project has reviewed its security.
 
 ## Try it
 
@@ -147,6 +147,8 @@ make check         # lint, file size, pinned actions
 make test          # unit tests
 make integration   # needs BASALGO_TEST_POSTGRES_URL (a superuser on a disposable server) and BASALGO_TEST_REDIS_URL
 make smoke         # the real image: signs in, stops the worker, checks that no job is lost
+make k3s           # the manifests on a real K3S: releases, restores and alerts
+make rules         # the alerts, against invented metrics
 make load          # RATE=3000 DURATION=15s make load
 ```
 

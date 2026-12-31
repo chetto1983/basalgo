@@ -1,0 +1,46 @@
+# A full copy every night. With the changes archived since, any moment of the last week can be
+# restored. It reads the data directory itself, so it runs on the same node as Postgres.
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: backup}
+spec:
+  schedule: "15 2 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      template:
+        metadata: {labels: {app: backup}}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: backup
+              image: ghcr.io/chetto1983/basalgo-postgres
+              command:
+                - sh
+                - -ec
+                - |
+                  export PGPASSWORD="$POSTGRES_PASSWORD"
+                  # A new pod gets through the network policy only after a moment.
+                  timeout 60 sh -c 'until pg_isready -q; do sleep 1; done'
+                  wal-g backup-push "$PGDATA"
+                  wal-g delete retain FULL 7 --confirm
+              envFrom: [{secretRef: {name: postgres}}, {secretRef: {name: backup}}]
+              env:
+                - {name: PGHOST, value: postgres}
+                - {name: PGUSER, value: postgres}
+                - {name: PGDATABASE, value: basalgo}
+                - {name: GOMAXPROCS, value: "1"}
+              resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              volumeMounts:
+                - {name: data, mountPath: /var/lib/postgresql, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - {name: data, persistentVolumeClaim: {claimName: data-postgres-0}}
+            - {name: tmp, emptyDir: {}}

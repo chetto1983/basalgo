@@ -1,0 +1,28 @@
+# Free space on each node. A container's root shows the disk where K3S keeps the containers and,
+# unless its settings say otherwise, the volumes, so nothing of the node has to be mounted.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: node}
+spec:
+  selector: {matchLabels: {app: node}}
+  template:
+    metadata: {labels: {app: node}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: node
+          image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
+          args: [--collector.disable-defaults, --collector.filesystem, "--collector.filesystem.fs-types-exclude=^(proc|sysfs|tmpfs|cgroup2?|devpts|mqueue)$"]
+          ports: [{name: http, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /, port: http}, periodSeconds: 10}
+          resources: {requests: {cpu: 5m, memory: 16Mi}, limits: {memory: 48Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: node}
+spec:
+  clusterIP: None
+  selector: {app: node}
+  ports: [{name: http, port: 9100}]

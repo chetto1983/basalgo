@@ -1,0 +1,29 @@
+# Alerts leave through the same mail server as the product.
+global:
+  smtp_smarthost: FILL_IN # smtp.example.com:587
+  smtp_from: FILL_IN
+  smtp_auth_username: FILL_IN
+  smtp_auth_password: FILL_IN
+route:
+  receiver: email
+  group_by: [alertname]
+  group_wait: 15s
+  repeat_interval: 12h
+  routes:
+    - {receiver: heartbeat, matchers: [alertname="Heartbeat"], group_wait: 0s, group_interval: 1m, repeat_interval: 5m}
+receivers:
+  - name: email
+    email_configs:
+      - to: OPERATOR_EMAIL
+        send_resolved: true
+        headers: {Subject: '{{ if eq .Status "resolved" }}Resolved: {{ end }}{{ .CommonLabels.alertname }} on HOST'}
+        html: ""
+        text: |
+          {{ range .Alerts }}{{ .Annotations.what }}
+          {{ if eq .Status "firing" }}What to do: {{ .Annotations.do }}
+          {{ end }}
+          {{ end }}
+  # If the whole machine dies, nothing here can send an email. A service such as healthchecks.io
+  # can, when these calls stop. Put the address it gives you here:
+  - name: heartbeat
+    # webhook_configs: [{url: https://hc-ping.com/..., send_resolved: false}]

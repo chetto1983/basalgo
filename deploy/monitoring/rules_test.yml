@@ -1,0 +1,73 @@
+# promtool test rules deploy/monitoring/rules_test.yml
+rule_files: [rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: nothing fires on a healthy system but the heartbeat
+    interval: 1m
+    input_series:
+      - {series: 'up{job="app"}', values: 1x60}
+      - {series: 'up{job="node"}', values: 1x60}
+      - {series: 'kube_deployment_status_replicas_available{deployment="api"}', values: 2x60}
+      - {series: 'http_request_duration_seconds_count{route="/", status="200"}', values: 0+6000x60}
+      - {series: 'http_request_duration_seconds_count{route="/", status="503"}', values: 0+10x60}
+      - {series: 'job_duration_seconds_count{kind="mail", result="ok"}', values: 0+10x60}
+      - {series: 'jobs_oldest_waiting_seconds', values: 1x60}
+      - {series: 'wal_files_not_archived', values: 1x60}
+      - {series: 'kube_cronjob_created{cronjob="backup"}', values: 0x60}
+      - {series: 'kube_cronjob_status_last_successful_time{cronjob="backup"}', values: 0x60}
+    promql_expr_test:
+      - expr: ALERTS{alertname!="Heartbeat"}
+        eval_time: 60m
+        exp_samples: []
+  - name: errors, overload and failing jobs
+    interval: 1m
+    input_series:
+      - {series: 'up{job="app"}', values: 1x30}
+      - {series: 'up{job="node"}', values: 1x30}
+      - {series: 'http_request_duration_seconds_count{route="/", status="200"}', values: 0+900x30}
+      - {series: 'http_request_duration_seconds_count{route="/", status="500"}', values: 0+50x30}
+      - {series: 'http_request_duration_seconds_count{route="/", status="503"}', values: 0+50x30}
+      - {series: 'job_duration_seconds_count{kind="mail", result="ok"}', values: 0+1x30}
+      - {series: 'job_duration_seconds_count{kind="mail", result="error"}', values: 0+1x30}
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing", alertname!="Heartbeat"})
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="RequestsFailing"}', value: 1}
+          - {labels: '{alertname="Overloaded"}', value: 1}
+          - {labels: '{alertname="JobsFailing"}', value: 1}
+  - name: a backup that stopped, one that never ran, and changes that stay on the disk
+    interval: 2m
+    input_series:
+      - {series: 'up{job="app"}', values: 1x900}
+      - {series: 'up{job="node"}', values: 1x900}
+      - {series: 'kube_cronjob_created{cronjob="backup", namespace="old"}', values: 0x900}
+      - {series: 'kube_cronjob_status_last_successful_time{cronjob="backup", namespace="old"}', values: 7200x900}
+      - {series: 'wal_files_not_archived', values: 1x750 4+1x150}
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing", alertname!="Heartbeat"})
+        eval_time: 27h
+        exp_samples: [{labels: '{alertname="ChangesNotArchived"}', value: 1}]
+      - expr: count by (alertname) (ALERTS{alertstate="firing", alertname!="Heartbeat"})
+        eval_time: 29h
+        exp_samples:
+          - {labels: '{alertname="BackupMissing"}', value: 1}
+          - {labels: '{alertname="ChangesNotArchived"}', value: 1}
+  - name: a backup that never succeeded
+    interval: 2m
+    input_series:
+      - {series: 'up{job="app"}', values: 1x900}
+      - {series: 'up{job="node"}', values: 1x900}
+      - {series: 'kube_cronjob_created{cronjob="backup"}', values: 0x900}
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing", alertname!="Heartbeat"})
+        eval_time: 27h
+        exp_samples: [{labels: '{alertname="BackupMissing"}', value: 1}]
+  - name: lost metrics
+    interval: 1m
+    input_series:
+      - {series: 'up{job="node"}', values: 0x20}
+    promql_expr_test:
+      - expr: count by (job) (ALERTS{alertstate="firing", alertname="Blind"})
+        eval_time: 10m
+        exp_samples: [{labels: '{job="app"}', value: 1}, {labels: '{job="node"}', value: 1}]

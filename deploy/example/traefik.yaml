@@ -1,0 +1,19 @@
+# Settings for the Traefik that K3s already runs. It lives in kube-system, so scripts/deploy.sh
+# applies it apart from the rest.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata: {name: traefik, namespace: kube-system}
+spec:
+  valuesContent: |-
+    # Without this Traefik sees the node's address instead of the visitor's, and everybody
+    # shares one rate limit.
+    service: {spec: {externalTrafficPolicy: Local}}
+    ports:
+      web: {http: {redirections: {entryPoint: {to: websecure, scheme: https, permanent: true}}}}
+    # Lets Prometheus see when the certificate ends.
+    metrics: {prometheus: {service: {enabled: true}}}
+    persistence: {enabled: true, size: 128Mi}
+    podSecurityContext: {fsGroup: 65532}
+    certificatesResolvers:
+      letsencrypt:
+        acme: {email: ACME_EMAIL, storage: /data/acme.json, tlsChallenge: true}

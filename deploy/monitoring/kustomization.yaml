@@ -1,0 +1,10 @@
+# Optional: emails when something needs a person. Uses about 80 MB. To do without it, remove
+# this directory from the resources of the deployment.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [prometheus.yaml, alertmanager.yaml, kube_state.yaml, node.yaml, network.yaml]
+labels:
+  - pairs: {app.kubernetes.io/part-of: basalgo}
+configMapGenerator:
+  - name: prometheus
+    files: [prometheus.yml, rules.yml]

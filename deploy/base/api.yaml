@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, labels: {after: migrate}}
+spec:
+  # No replicas here: the autoscaler owns the number.
+  revisionHistoryLimit: 3
+  selector: {matchLabels: {app: api}}
+  strategy: {rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  template:
+    metadata: {labels: {app: api, metrics: app}}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      # On one node this changes nothing. With more, replicas spread out.
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: api}}}
+      containers:
+        - name: api
+          image: ghcr.io/chetto1983/basalgo
+          args: [api]
+          envFrom: [{secretRef: {name: app}}, {secretRef: {name: api}}]
+          env:
+            - {name: BASALGO_REDIS_URL, value: "redis://redis:6379/0"}
+            # Traefik is the one proxy in front.
+            - {name: BASALGO_PROXY_HOPS, value: "1"}
+            - {name: GOMEMLIMIT, value: 100MiB}
+          ports: [{name: http, containerPort: 8080}, {name: admin, containerPort: 9090}]
+          startupProbe: {httpGet: {path: /readyz, port: admin}, periodSeconds: 2, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /readyz, port: admin}, periodSeconds: 5, timeoutSeconds: 3}
+          livenessProbe: {httpGet: {path: /healthz, port: admin}, periodSeconds: 10, timeoutSeconds: 3}
+          resources: {requests: {cpu: 100m, memory: 32Mi}, limits: {memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: api}
+spec:
+  selector: {app: api}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+# Each API process opens up to 10 connections and the worker as many: 6 replicas keep well under
+# the 100 that Postgres accepts.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: api}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: api}
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: AverageValue, averageValue: 400m}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: api}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: api}}

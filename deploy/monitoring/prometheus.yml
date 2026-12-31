@@ -1,0 +1,17 @@
+global: {scrape_interval: 15s, scrape_timeout: 10s, evaluation_interval: 15s}
+rule_files: [/etc/prometheus/rules.yml]
+alerting:
+  alertmanagers: [{static_configs: [{targets: [alertmanager:9093]}]}]
+scrape_configs:
+  # The headless services answer with the address of every pod.
+  - job_name: app
+    dns_sd_configs: [{names: [metrics], type: A, port: 9090, refresh_interval: 10s}]
+  - job_name: node
+    dns_sd_configs: [{names: [node], type: A, port: 9100}]
+  - job_name: kube-state
+    honor_labels: true
+    static_configs: [{targets: [kube-state:8080]}]
+  - job_name: traefik
+    static_configs: [{targets: [traefik-metrics.kube-system:9100]}]
+    # Of about a thousand series, the one the rules use.
+    metric_relabel_configs: [{source_labels: [__name__], regex: traefik_tls_certs_not_after, action: keep}]

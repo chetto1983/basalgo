@@ -1,0 +1,105 @@
+# Every alert asks a person to act: `do` says how. The names of the metrics are checked on a
+# real cluster by scripts/k3s_e2e.sh, the conditions by rules_test.yml.
+groups:
+  - name: basalgo
+    rules:
+      - alert: ApiDown
+        expr: kube_deployment_status_replicas_available{deployment="api"} == 0
+        for: 1m
+        annotations:
+          what: No copy of the API is available. The product is down.
+          do: kubectl -n basalgo get pods, then the logs of deployment/api. If Postgres is down, start there.
+      - alert: PostgresDown
+        expr: kube_statefulset_status_replicas_ready{statefulset="postgres"} == 0
+        for: 1m
+        annotations:
+          what: Postgres does not answer. The product is down.
+          do: kubectl -n basalgo logs postgres-0. If its disk is lost, "Restore" in deploy/README.md.
+      - alert: WorkerDown
+        expr: kube_deployment_status_replicas_available{deployment="worker"} == 0
+        for: 2m
+        annotations:
+          what: No job runs. Emails, sign-in codes included, wait.
+          do: kubectl -n basalgo logs deployment/worker
+      - alert: RedisDown
+        expr: kube_deployment_status_replicas_available{deployment="redis"} == 0
+        for: 2m
+        annotations:
+          what: Nobody new can sign in. Those who are in keep working.
+          do: kubectl -n basalgo logs deployment/redis
+      - alert: PodRestarting
+        expr: increase(kube_pod_container_status_restarts_total[15m]) > 3
+        annotations:
+          what: "{{ $labels.pod }} keeps restarting."
+          do: kubectl -n basalgo logs {{ $labels.pod }} --previous
+      - alert: RequestsFailing
+        expr: |
+          sum(rate(http_request_duration_seconds_count{status=~"5..", status!="503"}[5m]))
+            / sum(rate(http_request_duration_seconds_count[5m])) > 0.01
+        for: 5m
+        annotations:
+          what: "{{ $value | humanizePercentage }} of the requests end in an error of ours."
+          do: The logs of deployment/api name the errors.
+      - alert: Overloaded
+        expr: |
+          sum(rate(http_request_duration_seconds_count{status="503"}[5m]))
+            / sum(rate(http_request_duration_seconds_count[5m])) > 0.01
+        for: 5m
+        annotations:
+          what: "{{ $value | humanizePercentage }} of the requests are refused to protect the rest."
+          do: If the API has 6 copies already, Postgres is the limit. Look at its CPU first.
+      - alert: RequestsSlow
+        expr: histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        annotations:
+          what: One request in a hundred takes more than {{ $value | humanizeDuration }}.
+          do: Look for the route in http_request_duration_seconds, then for its query in Postgres.
+      - alert: JobsLate
+        expr: jobs_oldest_waiting_seconds > 300
+        for: 2m
+        annotations:
+          what: The next job has been waiting for {{ $value | humanizeDuration }}.
+          do: Raise BASALGO_WORKER_CONCURRENCY, or the replicas of deployment/worker.
+      - alert: JobsFailing
+        expr: |
+          sum by (kind) (increase(job_duration_seconds_count{result!="ok"}[15m])) > 5
+            and sum by (kind) (increase(job_duration_seconds_count{result!="ok"}[15m]))
+              / sum by (kind) (increase(job_duration_seconds_count[15m])) > 0.1
+        annotations:
+          what: "{{ $value | humanize }} attempts of the job {{ $labels.kind }} failed in 15 minutes."
+          do: The logs of deployment/worker name the error. River tries again by itself.
+      - alert: ChangesNotArchived
+        expr: wal_files_not_archived > 3
+        for: 10m
+        annotations:
+          what: Recent changes do not reach object storage. If the disk is lost, so are they.
+          do: kubectl -n basalgo logs postgres-0 has the error of wal-g. Postgres keeps the files, so the disk fills up.
+      - alert: BackupMissing
+        expr: |
+          time() - kube_cronjob_status_last_successful_time{cronjob="backup"} > 26 * 3600
+            or time() - kube_cronjob_created{cronjob="backup"} > 26 * 3600
+              unless on (cronjob) kube_cronjob_status_last_successful_time{cronjob="backup"}
+        annotations:
+          what: No full copy of the database was made in the last {{ $value | humanizeDuration }}.
+          do: kubectl -n basalgo get jobs, then the logs of the last backup.
+      - alert: DiskFilling
+        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.2
+        for: 5m
+        annotations:
+          what: "{{ $labels.instance }} has {{ $value | humanizePercentage }} of its disk left. At 0 Postgres stops."
+          do: Look for old databases left by restores (*.replaced-*), then enlarge the disk.
+      - alert: CertificateExpiring
+        expr: traefik_tls_certs_not_after - time() < 14 * 86400
+        for: 1h
+        annotations:
+          what: The certificate of {{ $labels.cn }} ends in {{ $value | humanizeDuration }} and was not renewed.
+          do: kubectl -n kube-system logs deployment/traefik. Port 443 must be reachable from the internet.
+      - alert: Blind
+        expr: up == 0 or absent(up{job="app"}) or absent(up{job="node"})
+        for: 5m
+        annotations:
+          what: "The metrics of {{ $labels.job }} do not arrive, so its alerts cannot fire."
+          do: kubectl -n basalgo get pods
+      # Always on. See `heartbeat` in secrets/alertmanager.yml.
+      - alert: Heartbeat
+        expr: vector(1)

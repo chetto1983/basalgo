@@ -1,0 +1,16 @@
+# scripts/new_deployment.sh copies this directory to deploy/<name> and fills it in.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: basalgo
+resources: [../base, ../monitoring, namespace.yaml, ingress.yaml]
+images:
+  - {name: ghcr.io/chetto1983/basalgo, newTag: VERSION}
+# A change in one of these files restarts the pods that read it.
+secretGenerator:
+  - {name: app, envs: [secrets/app.env]}
+  - {name: api, envs: [secrets/api.env]}
+  - {name: worker, envs: [secrets/worker.env]}
+  - {name: migrate, envs: [secrets/migrate.env]}
+  - {name: postgres, envs: [secrets/postgres.env]}
+  - {name: backup, envs: [secrets/backup.env]}
+  - {name: alertmanager, files: [secrets/alertmanager.yml]}
