@@ -129,6 +129,7 @@ func Worker(ctx context.Context, cfg config.Config) error {
 	}
 	defer p.pool.Close()
 
+	p.metrics.MustRegister(newDatabaseGauges(p.pool))
 	workers := river.NewWorkers()
 	mail.AddWorker(workers, sender)
 	var periodic []*river.PeriodicJob
