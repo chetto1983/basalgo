@@ -18,8 +18,11 @@ import (
 	"github.com/chetto1983/basalgo/internal/dbtest"
 	"github.com/chetto1983/basalgo/internal/httpapi"
 	"github.com/chetto1983/basalgo/internal/jobs"
-	"github.com/chetto1983/basalgo/internal/pings"
+	"github.com/chetto1983/basalgo/internal/module"
+	"github.com/chetto1983/basalgo/internal/modules/pings"
 )
+
+var schemas = module.Schemas([]module.Module{pings.Module()})
 
 func newAPI(t *testing.T, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
@@ -27,7 +30,7 @@ func newAPI(t *testing.T, pool *pgxpool.Pool) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return httpapi.New(pings.Routes(pool, queue), 4, prometheus.NewRegistry())
+	return httpapi.New(pings.Module().Routes(pool, queue), 4, prometheus.NewRegistry())
 }
 
 func call(h http.Handler, method, path, body string) (int, map[string]any) {
@@ -39,7 +42,7 @@ func call(h http.Handler, method, path, body string) (int, map[string]any) {
 }
 
 func TestPingWaitsForTheWorker(t *testing.T) {
-	pool := dbtest.Open(t, dbtest.Migrated(t).App)
+	pool := dbtest.Open(t, dbtest.Migrated(t, schemas...).App)
 	api := newAPI(t, pool)
 	code, created := call(api, "POST", "/v1/pings", `{"message":"ciao"}`)
 	if code != http.StatusAccepted {
@@ -51,7 +54,7 @@ func TestPingWaitsForTheWorker(t *testing.T) {
 	}
 
 	workers := river.NewWorkers()
-	pings.AddWorker(workers, pool)
+	pings.Module().Jobs(workers, pool)
 	client, err := jobs.NewWorker(pool, workers, 2, time.Second, prometheus.NewRegistry())
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +78,7 @@ func TestPingWaitsForTheWorker(t *testing.T) {
 }
 
 func TestFailedEnqueueStoresNothing(t *testing.T) {
-	d := dbtest.Migrated(t)
+	d := dbtest.Migrated(t, schemas...)
 	owner := dbtest.Open(t, d.Migrate)
 	if _, err := owner.Exec(context.Background(), `REVOKE INSERT ON river.river_job FROM basalgo_app`); err != nil {
 		t.Fatal(err)
@@ -84,13 +87,13 @@ func TestFailedEnqueueStoresNothing(t *testing.T) {
 		t.Fatalf("create = %d %v", code, body)
 	}
 	var rows int
-	if err := owner.QueryRow(context.Background(), `SELECT count(*) FROM basalgo.pings`).Scan(&rows); err != nil || rows != 0 {
+	if err := owner.QueryRow(context.Background(), `SELECT count(*) FROM pings.pings`).Scan(&rows); err != nil || rows != 0 {
 		t.Fatalf("rows = %d, %v: a ping was stored without its job", rows, err)
 	}
 }
 
 func TestInvalidRequests(t *testing.T) {
-	api := newAPI(t, dbtest.Open(t, dbtest.Migrated(t).App))
+	api := newAPI(t, dbtest.Open(t, dbtest.Migrated(t, schemas...).App))
 	for _, tc := range []struct {
 		method, path, body string
 		want               int

@@ -19,6 +19,19 @@ make down
 
 If port 5432 is taken, set `BASALGO_POSTGRES_PORT`.
 
+## Add a feature
+
+A feature is a module: one directory under `internal/modules` with its routes, its jobs and
+its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
+[pings](internal/modules/pings), then delete it.
+
+- **Its data is its own.** Each module has a Postgres schema with its own migration numbers,
+  so adding or removing one never renumbers another.
+- **Its code is its own.** A module cannot import another module, and the platform cannot
+  import a module: a test fails the build. What one needs from another is an interface,
+  filled in `modules.go`. That is what lets a module move to its own service later.
+- **It scales by process.** API and worker replicas carry all enabled modules.
+
 ## How it works
 
 - **API and worker are separate processes.** The API writes a row and its job in one
@@ -38,8 +51,6 @@ If port 5432 is taken, set `BASALGO_POSTGRES_PORT`.
   them after `BASALGO_SHUTDOWN_TIMEOUT` and River retries them.
 - **Logs are JSON with credentials removed.** Probes and Prometheus metrics have their own
   port: `/healthz`, `/readyz`, `/metrics`. Keep it private.
-
-`internal/pings` is the example slice: copy its shape, then delete it.
 
 ## Load
 
@@ -72,7 +83,7 @@ again with every feature.
 | `BASALGO_WORKER_CONCURRENCY` | `100` | jobs at once; also caps jobs per 100 ms |
 | `BASALGO_DRAIN_DELAY` | `5s` | API only |
 | `BASALGO_SHUTDOWN_TIMEOUT` | `15s` | with the drain, keep it under the pod's grace period |
-| `BASALGO_DEMO_ENABLED` | `false` | the unauthenticated example routes |
+| `BASALGO_DEMO_ENABLED` | `false` | the unauthenticated example module; set it on all three processes |
 
 Without the bootstrap URL, create both roles first and grant `basalgo_migrate` CREATE on the
 database. The worker needs a direct connection or a session pooler, because it uses `LISTEN`.

@@ -48,17 +48,16 @@ func Empty(t *testing.T) Database {
 	}
 }
 
-// Migrated is Empty plus the full schema.
-func Migrated(t *testing.T) Database {
+// Migrated is Empty plus the job queue and the given schemas.
+func Migrated(t *testing.T, schemas ...db.Schema) Database {
 	t.Helper()
 	d := Empty(t)
-	d.RunMigrate(t)
+	d.migrate(t, schemas)
 	return d
 }
 
-// RunMigrate does what `basalgo migrate` does. Roles belong to the server, not to one
-// database, so packages testing in parallel take turns.
-func (d Database) RunMigrate(t *testing.T) {
+// Roles belong to the server, not to one database, so packages testing in parallel take turns.
+func (d Database) migrate(t *testing.T, schemas []db.Schema) {
 	t.Helper()
 	ctx := context.Background()
 	turn, err := pgx.Connect(ctx, testenv.Require(t, "BASALGO_TEST_POSTGRES_URL"))
@@ -69,7 +68,7 @@ func (d Database) RunMigrate(t *testing.T) {
 	if _, err := turn.Exec(ctx, `SELECT pg_advisory_lock(1)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Migrate(ctx, d.Bootstrap, d.Migrate, d.App, jobs.Migrate); err != nil {
+	if err := db.Migrate(ctx, d.Bootstrap, d.Migrate, d.App, schemas, jobs.Migrate); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 }

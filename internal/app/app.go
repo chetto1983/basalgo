@@ -21,7 +21,8 @@ import (
 	"github.com/chetto1983/basalgo/internal/db"
 	"github.com/chetto1983/basalgo/internal/httpapi"
 	"github.com/chetto1983/basalgo/internal/jobs"
-	"github.com/chetto1983/basalgo/internal/pings"
+	"github.com/chetto1983/basalgo/internal/module"
+	"github.com/chetto1983/basalgo/internal/modules"
 )
 
 const (
@@ -41,7 +42,8 @@ func Migrate(ctx context.Context, cfg config.Config) error {
 			return err
 		}
 	}
-	if err := db.Migrate(ctx, cfg.BootstrapURL, cfg.MigrateURL, cfg.DatabaseURL, jobs.Migrate); err != nil {
+	if err := db.Migrate(ctx, cfg.BootstrapURL, cfg.MigrateURL, cfg.DatabaseURL,
+		module.Schemas(modules.Enabled(cfg)), jobs.Migrate); err != nil {
 		return err
 	}
 	slog.Info("schema is up to date")
@@ -56,14 +58,15 @@ func API(ctx context.Context, cfg config.Config) error {
 	}
 	defer p.pool.Close()
 
+	queue, err := jobs.NewInserter(p.pool)
+	if err != nil {
+		return fmt.Errorf("job client: %w", err)
+	}
 	var routes []httpapi.Route
-	if cfg.DemoEnabled {
-		queue, err := jobs.NewInserter(p.pool)
-		if err != nil {
-			return fmt.Errorf("job client: %w", err)
+	for _, m := range p.modules {
+		if m.Routes != nil {
+			routes = append(routes, m.Routes(p.pool, queue)...)
 		}
-		routes = append(routes, pings.Routes(p.pool, queue)...)
-		slog.Warn("demo routes are enabled and have no authentication")
 	}
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -101,7 +104,16 @@ func Worker(ctx context.Context, cfg config.Config) error {
 	defer p.pool.Close()
 
 	workers := river.NewWorkers()
-	pings.AddWorker(workers, p.pool)
+	hasJobs := false
+	for _, m := range p.modules {
+		if m.Jobs != nil {
+			m.Jobs(workers, p.pool)
+			hasJobs = true
+		}
+	}
+	if !hasJobs {
+		return errors.New("no enabled module has jobs, so there is nothing to work on")
+	}
 	client, err := jobs.NewWorker(p.pool, workers, cfg.WorkerConcurrency, cfg.ShutdownTimeout, p.metrics)
 	if err != nil {
 		return fmt.Errorf("job client: %w", err)
@@ -120,6 +132,7 @@ func Worker(ctx context.Context, cfg config.Config) error {
 // process is what the API and the worker have in common: the database, the metrics and the
 // admin listener with the probes.
 type process struct {
+	modules  []module.Module
 	pool     *pgxpool.Pool
 	metrics  *prometheus.Registry
 	admin    *http.Server
@@ -137,7 +150,11 @@ func start(ctx context.Context, cfg config.Config) (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, check := range []db.Step{db.VerifyRLSEnforced, db.CheckMigrated, jobs.CheckMigrated} {
+	enabled := modules.Enabled(cfg)
+	checkSchemas := func(ctx context.Context, pool *pgxpool.Pool) error {
+		return db.CheckMigrated(ctx, pool, module.Schemas(enabled))
+	}
+	for _, check := range []db.Step{db.VerifyRLSEnforced, checkSchemas, jobs.CheckMigrated} {
 		if err := check(ctx, pool); err != nil {
 			pool.Close()
 			return nil, err
@@ -149,7 +166,7 @@ func start(ctx context.Context, cfg config.Config) (*process, error) {
 		return nil, fmt.Errorf("listen for probes: %w", err)
 	}
 
-	p := &process{pool: pool, metrics: prometheus.NewRegistry(), listener: listener}
+	p := &process{modules: enabled, pool: pool, metrics: prometheus.NewRegistry(), listener: listener}
 	p.metrics.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
