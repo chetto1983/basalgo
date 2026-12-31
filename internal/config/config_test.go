@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,34 @@ func TestPublicURL(t *testing.T) {
 		cfg, err := Load(env(map[string]string{"BASALGO_PUBLIC_URL": raw}))
 		if cfg.PublicURL != want || (err == nil) != (want != "") {
 			t.Errorf("%s = %q, %v", raw, cfg.PublicURL, err)
+		}
+	}
+}
+
+func TestOIDCProviders(t *testing.T) {
+	good := map[string]string{
+		"BASALGO_OIDC":                      "google, work",
+		"BASALGO_OIDC_GOOGLE_ISSUER":        "https://accounts.google.com",
+		"BASALGO_OIDC_GOOGLE_CLIENT_ID":     "id",
+		"BASALGO_OIDC_GOOGLE_CLIENT_SECRET": "x",
+		"BASALGO_OIDC_WORK_ISSUER":          "https://id.example.com",
+		"BASALGO_OIDC_WORK_CLIENT_ID":       "id",
+		"BASALGO_OIDC_WORK_CLIENT_SECRET":   "x",
+		"BASALGO_OIDC_WORK_LABEL":           "Work account",
+	}
+	cfg, err := Load(env(good))
+	if err != nil || len(cfg.OIDC) != 2 || cfg.OIDC[0].Label != "Google" || cfg.OIDC[1].Label != "Work account" {
+		t.Fatalf("providers = %+v, %v", cfg.OIDC, err)
+	}
+	for key, value := range map[string]string{
+		"BASALGO_OIDC":                    "google,google",
+		"BASALGO_OIDC_GOOGLE_ISSUER":      "http://accounts.google.com",
+		"BASALGO_OIDC_WORK_CLIENT_SECRET": "",
+	} {
+		bad := maps.Clone(good)
+		bad[key] = value
+		if _, err := Load(env(bad)); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s=%q: %v", key, value, err)
 		}
 	}
 }

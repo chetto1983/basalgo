@@ -3,6 +3,7 @@ module github.com/chetto1983/basalgo
 go 1.27.5
 
 require (
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/golang-migrate/migrate/v4 v4.20.1
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/prometheus/client_golang v1.25.0
@@ -11,11 +12,13 @@ require (
 	github.com/riverqueue/river/riverdriver/riverpgxv5 v0.51.3
 	github.com/riverqueue/river/rivertype v0.51.3
 	github.com/wneessen/go-mail v0.8.2
+	golang.org/x/oauth2 v0.38.0
 )
 
 require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/go-jose/go-jose/v4 v4.1.8 // indirect
 	github.com/jackc/pgerrcode v0.0.0-20240316143900-6e2875d9b438 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect

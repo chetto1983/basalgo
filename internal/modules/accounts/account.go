@@ -16,8 +16,11 @@ type session struct {
 	CreatedAt  time.Time
 }
 
+type linked struct{ ID, Provider string }
+
 type accountView struct {
 	Name, Problem string
+	Linked        []linked
 	Sessions      []session
 }
 
@@ -33,7 +36,14 @@ func (h handler) renderAccount(w http.ResponseWriter, r *http.Request, status in
 		if err != nil {
 			return err
 		}
-		v.Sessions, err = pgx.CollectRows(rows, pgx.RowToStructByPos[session])
+		if v.Sessions, err = pgx.CollectRows(rows, pgx.RowToStructByPos[session]); err != nil {
+			return err
+		}
+		rows, err = tx.Query(r.Context(), `SELECT id::text, provider FROM accounts.identities ORDER BY created_at LIMIT 50`)
+		if err != nil {
+			return err
+		}
+		v.Linked, err = pgx.CollectRows(rows, pgx.RowToStructByPos[linked])
 		return err
 	})
 	if err != nil {

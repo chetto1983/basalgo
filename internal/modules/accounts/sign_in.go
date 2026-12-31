@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
@@ -32,19 +33,31 @@ var (
 	codesPerAddress = limit.Rule{Name: "code-address", Max: 30, Window: 15 * time.Minute}
 )
 
-type signInView struct{ Email, Problem string }
+type signInView struct {
+	Email, Problem string
+	Providers      []*provider
+}
+
+func (h handler) signInView(email, problem string) signInView {
+	return signInView{Email: email, Problem: problem, Providers: h.providers}
+}
 
 func (h handler) showSignIn(w http.ResponseWriter, r *http.Request) {
-	web.Render(w, r, http.StatusOK, h.signIn, signInView{})
+	web.Render(w, r, http.StatusOK, h.signIn, h.signInView("", ""))
 }
 
 func (h handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	email, ok := parseEmail(r.PostFormValue("email"))
 	if !ok {
 		web.Render(w, r, http.StatusUnprocessableEntity, h.signIn,
-			signInView{Email: r.PostFormValue("email"), Problem: "Enter a complete email address, such as name@example.com."})
+			h.signInView(r.PostFormValue("email"), "Enter a complete email address, such as name@example.com."))
 		return
 	}
+	h.startCode(w, r, email, nil)
+}
+
+// startCode sends a code to email. The right code also links outside, when there is one.
+func (h handler) startCode(w http.ResponseWriter, r *http.Request, email string, outside *identity) {
 	for _, check := range []struct {
 		rule limit.Rule
 		key  string
@@ -69,9 +82,14 @@ func (h handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	code := fmt.Sprintf("%08d", n)
 	token, expires := newToken(), time.Now().Add(codeLife)
 	err = pgx.BeginFunc(r.Context(), h.Pool, func(tx pgx.Tx) error {
+		var issuer, subject, provider *string
+		if outside != nil {
+			issuer, subject, provider = &outside.Issuer, &outside.Subject, &outside.Provider
+		}
 		if _, err := tx.Exec(r.Context(), `
-			INSERT INTO accounts.sign_ins (token_hash, email, code_hash, expires_at) VALUES ($1, $2, $3, $4)`,
-			hash(token), email, hash(token, code), expires); err != nil {
+			INSERT INTO accounts.sign_ins (token_hash, email, code_hash, expires_at, issuer, subject, provider)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			hash(token), email, hash(token, code), expires, issuer, subject, provider); err != nil {
 			return err
 		}
 		// The queue holds the code in clear until the job is cleaned up. It is of no use
@@ -119,7 +137,7 @@ func (h handler) checkCode(w http.ResponseWriter, r *http.Request) {
 		RETURNING email, code_hash`, hash(cookie.Value), codeTries).Scan(&email, &want)
 	if errors.Is(err, pgx.ErrNoRows) {
 		h.cookies.clear(w, "signin")
-		web.Render(w, r, http.StatusUnprocessableEntity, h.signIn, signInView{Problem: "That code has expired. Ask for a new one."})
+		web.Render(w, r, http.StatusUnprocessableEntity, h.signIn, h.signInView("", "That code has expired. Ask for a new one."))
 		return
 	}
 	if err != nil {
@@ -131,27 +149,39 @@ func (h handler) checkCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token := newToken()
-	err = pgx.BeginFunc(r.Context(), h.Pool, func(tx pgx.Tx) error {
+	h.openSession(w, r, func(ctx context.Context, tx pgx.Tx) (string, error) {
 		// Deleting the row is what uses the code, so it works once.
-		if tag, err := tx.Exec(r.Context(), `DELETE FROM accounts.sign_ins WHERE token_hash = $1`, hash(cookie.Value)); err != nil {
-			return err
-		} else if tag.RowsAffected() == 0 {
-			return errUsed
+		var issuer, subject, provider *string
+		if err := tx.QueryRow(ctx, `DELETE FROM accounts.sign_ins WHERE token_hash = $1 RETURNING issuer, subject, provider`,
+			hash(cookie.Value)).Scan(&issuer, &subject, &provider); err != nil {
+			return "", err
 		}
-		var userID string
-		if err := tx.QueryRow(r.Context(), `SELECT accounts.person_for($1)::text`, email).Scan(&userID); err != nil {
+		var outside *identity
+		if issuer != nil {
+			outside = &identity{Issuer: *issuer, Subject: *subject, Provider: *provider}
+		}
+		return h.enroll(ctx, tx, email, "", outside)
+	})
+}
+
+// openSession signs in the person that find returns, in the same transaction. When find sees
+// no row, someone else used the same code first.
+func (h handler) openSession(w http.ResponseWriter, r *http.Request, find func(context.Context, pgx.Tx) (userID string, err error)) {
+	token := newToken()
+	err := pgx.BeginFunc(r.Context(), h.Pool, func(tx pgx.Tx) error {
+		userID, err := find(r.Context(), tx)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(r.Context(), `SELECT set_config('basalgo.user_id', $1, true)`, userID); err != nil {
+		if err := actAs(r.Context(), tx, userID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(r.Context(), `
+		_, err = tx.Exec(r.Context(), `
 			INSERT INTO accounts.sessions (token_hash, user_id, device, expires_at) VALUES ($1, $2, $3, $4)`,
 			hash(token), userID, device(r.UserAgent()), time.Now().Add(sessionLife))
 		return err
 	})
-	if errors.Is(err, errUsed) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		seeOther(w, r, "/login")
 		return
 	}
@@ -164,7 +194,11 @@ func (h handler) checkCode(w http.ResponseWriter, r *http.Request) {
 	seeOther(w, r, "/")
 }
 
-var errUsed = errors.New("code already used")
+// actAs puts a person just identified in scope for the rest of the transaction.
+func actAs(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `SELECT set_config('basalgo.user_id', $1, true)`, userID)
+	return err
+}
 
 func (h handler) signOut(w http.ResponseWriter, r *http.Request) {
 	err := auth.InTx(r.Context(), h.Pool, func(tx pgx.Tx) error {

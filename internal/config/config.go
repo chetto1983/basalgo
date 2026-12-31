@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -27,6 +30,9 @@ type Config struct {
 	// number lets clients invent their address, or makes all of them share one.
 	ProxyHops int
 
+	// OIDC lists the providers people may sign in with. Only the API uses it.
+	OIDC []OIDCProvider
+
 	DatabaseMaxConns int
 	HTTPAddr         string
 	AdminAddr        string
@@ -42,6 +48,14 @@ type Config struct {
 	DemoEnabled     bool
 }
 
+// OIDCProvider is an outside service that signs people in.
+type OIDCProvider struct {
+	// Name is part of the callback address registered with the provider.
+	Name                           string
+	Label                          string
+	Issuer, ClientID, ClientSecret string
+}
+
 // Load reads the variables through getenv. It reports every malformed value at once and
 // leaves the check for required ones to Require, because each command needs a different set.
 func Load(getenv func(string) string) (Config, error) {
@@ -54,6 +68,7 @@ func Load(getenv func(string) string) (Config, error) {
 		SMTPURL:           getenv("BASALGO_SMTP_URL"),
 		MailFrom:          getenv("BASALGO_MAIL_FROM"),
 		PublicURL:         r.publicURL("BASALGO_PUBLIC_URL"),
+		OIDC:              r.providers("BASALGO_OIDC"),
 		ProxyHops:         r.integer("BASALGO_PROXY_HOPS", 0, 0),
 		HTTPAddr:          r.text("BASALGO_HTTP_ADDR", ":8080"),
 		AdminAddr:         r.text("BASALGO_ADMIN_ADDR", ":9090"),
@@ -93,15 +108,51 @@ func (r *reader) text(key, fallback string) string {
 	return fallback
 }
 
-// publicURL accepts plain HTTP only on this machine, because session cookies travel on it.
+var providerName = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)
+
+// providers reads the names from key, then the settings of each: for "google",
+// BASALGO_OIDC_GOOGLE_ISSUER and so on.
+func (r *reader) providers(key string) []OIDCProvider {
+	var found []OIDCProvider
+	for name := range strings.SplitSeq(r.getenv(key), ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if !providerName.MatchString(name) || slices.ContainsFunc(found, func(p OIDCProvider) bool { return p.Name == name }) {
+			r.errs = append(r.errs, fmt.Errorf("%s must list different names of lower-case letters and digits", key))
+			return nil
+		}
+		prefix := key + "_" + strings.ToUpper(name) + "_"
+		p := OIDCProvider{
+			Name: name, Label: r.text(prefix+"LABEL", strings.ToUpper(name[:1])+name[1:]),
+			Issuer: r.getenv(prefix + "ISSUER"), ClientID: r.getenv(prefix + "CLIENT_ID"), ClientSecret: r.getenv(prefix + "CLIENT_SECRET"),
+		}
+		if err := Require(prefix+"ISSUER", p.Issuer, prefix+"CLIENT_ID", p.ClientID, prefix+"CLIENT_SECRET", p.ClientSecret); err != nil {
+			r.errs = append(r.errs, err)
+		} else if !httpsOrLocal(p.Issuer) {
+			r.errs = append(r.errs, fmt.Errorf("%sISSUER must be an https URL", prefix))
+		}
+		found = append(found, p)
+	}
+	return found
+}
+
+// httpsOrLocal accepts plain HTTP only on this machine.
+func httpsOrLocal(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Host != "" &&
+		(u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"))
+}
+
+// publicURL reads an address without a path. Session cookies travel on it.
 func (r *reader) publicURL(key string) string {
 	raw := r.getenv(key)
 	if raw == "" {
 		return ""
 	}
 	u, err := url.Parse(raw)
-	if err == nil && u.Host != "" && (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.User == nil &&
-		(u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1")) {
+	if err == nil && httpsOrLocal(raw) && (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.User == nil {
 		return u.Scheme + "://" + u.Host
 	}
 	r.errs = append(r.errs, fmt.Errorf("%s must be https://host, or http://localhost", key))

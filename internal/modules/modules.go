@@ -15,7 +15,7 @@ import (
 // Enabled returns the modules in migration order: one that references another's tables comes
 // after it. Every process must get the same configuration.
 func Enabled(cfg config.Config) []module.Module {
-	enabled := []module.Module{accounts.Module()}
+	enabled := []module.Module{accounts.Module(cfg.OIDC)}
 	if cfg.DemoEnabled {
 		enabled = append(enabled, pings.Module())
 	}

@@ -7,6 +7,9 @@
 <input id="name" name="name" autocomplete="name" required maxlength="100" value="{{.Data.Name}}">
 <button class="primary">Save name</button>
 </form>
+{{with .Data.Linked}}<h2>Linked accounts</h2>
+<p class="muted">They sign you in without a code.</p>
+<ul class="rows">{{range .}}<li><span class="who">{{.Provider}}</span><form method="post" action="/account/linked/{{.ID}}/remove"><button class="danger" aria-label="Remove {{.Provider}}">Remove</button></form></li>{{end}}</ul>{{end}}
 <h2>Where you are signed in</h2>
 {{$current := .User.SessionID}}
 <ul class="rows">{{range .Data.Sessions}}<li><span class="who">{{.Device}}<span class="muted">since {{.CreatedAt.UTC.Format "2 January 2006, 15:04"}} UTC</span></span>{{if eq .ID $current}}<span class="muted">this one</span>{{end}}</li>{{end}}</ul>

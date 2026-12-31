@@ -4,9 +4,10 @@ A SaaS boilerplate in Go, built to serve many users from very little hardware. O
 11 MB to download, runs three commands: `api`, `worker` and `migrate`. It needs Postgres, Redis
 and an SMTP server.
 
-**What works:** sign-in with a code sent by email, companies with owners, admins and members,
+**What works:** sign-in with a code sent by email or with Google, Microsoft and any other
+OpenID Connect provider, companies with owners, admins and members,
 invitations, and isolation between companies enforced by Postgres. **What does not exist yet:**
-passkeys, Google or Microsoft sign-in, payments, Kubernetes manifests, backups. Nobody outside
+passkeys, payments, Kubernetes manifests, backups. Nobody outside
 the project has reviewed its security.
 
 ## Try it
@@ -50,6 +51,9 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
 - **There are no passwords.** A code has 8 digits, works once, for 10 minutes and 5 tries, and
   only in the browser that asked for it. The database keeps hashes of codes and session tokens.
   The queue keeps each email, code included, for about a day after it is sent.
+- **Outside accounts are recognised by issuer and subject, never by email.** The first time, an
+  address the provider does not vouch for is confirmed with a code. Without that, anyone who
+  runs a Microsoft tenant could write your address in it and enter as you.
 - **Redis only counts.** It holds rate limits. When it is down, people who are signed in keep
   working without limits, and new sign-ins stop with a 503.
 - **Pages are HTML from Go.** There is no JavaScript, and the security policy forbids it.
@@ -114,6 +118,23 @@ again with every feature.
 | `BASALGO_DRAIN_DELAY` | `5s` | API only |
 | `BASALGO_SHUTDOWN_TIMEOUT` | `15s` | with the drain, keep it under the pod's grace period |
 | `BASALGO_DEMO_ENABLED` | `false` | the example module; set it on all three processes |
+
+### Sign-in with other providers
+
+`BASALGO_OIDC` lists their names, such as `google,microsoft`. Only the API reads them. Each needs
+an application registered at the provider, with the callback
+`<BASALGO_PUBLIC_URL>/login/with/<name>/callback`, and these variables:
+
+| For `google` | |
+|---|---|
+| `BASALGO_OIDC_GOOGLE_ISSUER` | Google: `https://accounts.google.com`. Microsoft, for every company: `https://login.microsoftonline.com/common/v2.0`. Keycloak: `https://<host>/realms/<realm>` |
+| `BASALGO_OIDC_GOOGLE_CLIENT_ID` | |
+| `BASALGO_OIDC_GOOGLE_CLIENT_SECRET` | |
+| `BASALGO_OIDC_GOOGLE_LABEL` | what the button says after "Continue with"; by default the name |
+
+With `make up`, put them in `.env`, which git ignores. The provider must have the same address
+for the browser and for the container. Checked by hand against Keycloak 26.8.4. Google and
+Microsoft were not tried with real accounts.
 
 Without the bootstrap URL, create both roles first and grant `basalgo_migrate` CREATE on the
 database. The worker needs a direct connection or a session pooler, because it uses `LISTEN`.

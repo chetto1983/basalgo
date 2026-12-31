@@ -27,13 +27,16 @@ ul.rows { list-style: none; margin: 0; padding: 0; background: var(--card); bord
 .rows .who { min-width: 0; overflow-wrap: anywhere; }
 .rows .who span { display: block; }
 .actions, form.inline { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-form.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; max-width: 24rem; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; max-width: 24rem; }
 form.inline.fill input { flex: 1 1 14rem; }
 label { font-weight: 600; }
-input, select, button { font: inherit; min-height: 2.75rem; padding: .5rem .75rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--card); color: var(--text); max-width: 100%; }
-button { cursor: pointer; font-weight: 600; }
+input, select, button, .button { font: inherit; min-height: 2.75rem; padding: .5rem .75rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--card); color: var(--text); max-width: 100%; }
+button, .button { cursor: pointer; font-weight: 600; }
+.button { display: block; text-align: center; text-decoration: none; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.danger { color: var(--danger); }
 button.link { border: 0; background: none; color: var(--accent); padding: 0; font-weight: 400; text-decoration: underline; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.others { margin-top: .75rem; text-align: center; }
+.others p { margin: 0; }
 .code { font-size: 1.5rem; letter-spacing: .2em; }

@@ -1,4 +1,4 @@
-// Package accounts signs people in with a code sent by email, and manages companies, their
+// Package accounts signs people in, with a code sent by email or an outside account, and manages companies, their
 // members and invitations. There are no passwords to store, leak or hash.
 package accounts
 
@@ -22,6 +22,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/chetto1983/basalgo/internal/auth"
+	"github.com/chetto1983/basalgo/internal/config"
 	"github.com/chetto1983/basalgo/internal/httpapi"
 	"github.com/chetto1983/basalgo/internal/module"
 	"github.com/chetto1983/basalgo/internal/web"
@@ -38,12 +39,12 @@ func sub(dir string) fs.FS {
 	return f
 }
 
-// Module returns the feature.
-func Module() module.Module {
+// Module returns the feature. People can also sign in with the given providers.
+func Module(providers []config.OIDCProvider) module.Module {
 	return module.Module{
 		Name:       "accounts",
 		Migrations: sub("migrations"),
-		Routes:     routes,
+		Routes:     func(d module.Deps) []httpapi.Route { return routes(d, providers) },
 		Jobs: func(workers *river.Workers, pool *pgxpool.Pool) {
 			river.AddWorker(workers, &cleaner{pool: pool})
 		},
@@ -57,10 +58,11 @@ func Module() module.Module {
 type handler struct {
 	module.Deps
 	cookies                              cookies
+	providers                            []*provider
 	signIn, code, home, account, company *template.Template
 }
 
-func routes(d module.Deps) []httpapi.Route {
+func routes(d module.Deps, providers []config.OIDCProvider) []httpapi.Route {
 	pages := sub("pages")
 	h := handler{
 		Deps: d, cookies: cookiesFor(d.PublicURL),
@@ -68,17 +70,23 @@ func routes(d module.Deps) []httpapi.Route {
 		home: web.Page(pages, "home.html"), account: web.Page(pages, "account.html"),
 		company: web.Page(pages, "company.html"),
 	}
+	for _, p := range providers {
+		h.providers = append(h.providers, newProvider(p, d.PublicURL))
+	}
 	return []httpapi.Route{
 		{Pattern: "GET /login", Access: httpapi.Public, Handler: h.showSignIn},
 		{Pattern: "POST /login", Access: httpapi.Public, Handler: h.sendCode},
 		{Pattern: "GET /login/code", Access: httpapi.Public, Handler: h.showCode},
 		{Pattern: "POST /login/code", Access: httpapi.Public, Handler: h.checkCode},
+		{Pattern: "GET /login/with/{provider}", Access: httpapi.Public, Handler: h.leaveForProvider},
+		{Pattern: "GET /login/with/{provider}/callback", Access: httpapi.Public, Handler: h.returnFromProvider},
 		{Pattern: "POST /logout", Access: httpapi.SignedIn, Handler: h.signOut},
 
 		{Pattern: "GET /{$}", Access: httpapi.SignedIn, Handler: h.showHome},
 		{Pattern: "GET /account", Access: httpapi.SignedIn, Handler: h.showAccount},
 		{Pattern: "POST /account", Access: httpapi.SignedIn, Handler: h.rename},
 		{Pattern: "POST /account/sign-out-others", Access: httpapi.SignedIn, Handler: h.signOutOthers},
+		{Pattern: "POST /account/linked/{id}/remove", Access: httpapi.SignedIn, Handler: h.unlink},
 		{Pattern: "POST /companies", Access: httpapi.SignedIn, Handler: h.createCompany},
 		{Pattern: "POST /invitations/{id}/accept", Access: httpapi.SignedIn, Handler: h.acceptInvitation},
 		{Pattern: "POST /invitations/{id}/decline", Access: httpapi.SignedIn, Handler: h.declineInvitation},

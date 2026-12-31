@@ -31,9 +31,9 @@ type stack struct {
 
 func newStack(t *testing.T) stack {
 	t.Helper()
-	d := dbtest.Migrated(t, module.Schemas([]module.Module{accounts.Module()})...)
+	d := dbtest.Migrated(t, module.Schemas([]module.Module{accounts.Module(nil)})...)
 	s := stack{t: t, app: dbtest.Open(t, d.App), owner: dbtest.Open(t, d.Migrate)}
-	s.api = apitest.New(t, s.app, accounts.Sessions{Pool: s.app}, apitest.Unlimited{}, accounts.Module())
+	s.api = apitest.New(t, s.app, accounts.Sessions{Pool: s.app}, apitest.Unlimited{}, accounts.Module(nil))
 	return s
 }
 
@@ -153,7 +153,7 @@ func (redisDown) Allow(context.Context, limit.Rule, string) (bool, error) {
 
 func TestNoCodeIsSentWithoutLimits(t *testing.T) {
 	s := newStack(t)
-	api := apitest.New(t, s.app, accounts.Sessions{Pool: s.app}, redisDown{}, accounts.Module())
+	api := apitest.New(t, s.app, accounts.Sessions{Pool: s.app}, redisDown{}, accounts.Module(nil))
 	if rec := apitest.NewBrowser(api).Post("/login", "email", "anna@example.com"); rec.Code != 503 {
 		t.Errorf("ask = %d", rec.Code)
 	}
@@ -321,7 +321,7 @@ func TestExpiredRowsAreDeleted(t *testing.T) {
 	s.exec(`UPDATE accounts.sessions SET expires_at = now() - interval '1 second' WHERE user_id = $1`, s.userID("anna@example.com"))
 
 	workers := river.NewWorkers()
-	m := accounts.Module()
+	m := accounts.Module(nil)
 	m.Jobs(workers, s.app)
 	client, err := jobs.NewWorker(s.app, workers, m.Periodic, 1, time.Second, prometheus.NewRegistry())
 	if err != nil {
