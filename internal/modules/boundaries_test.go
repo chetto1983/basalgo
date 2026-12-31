@@ -41,7 +41,7 @@ func TestBoundaries(t *testing.T) {
 func allowed(from, imported string) bool {
 	target, isModule := strings.CutPrefix(imported, "modules/")
 	if !isModule {
-		return imported != "modules" || from == "app"
+		return imported != "modules" || from == "app" || from == "modules"
 	}
 	source, _ := strings.CutPrefix(from, "modules/")
 	return from == "modules" || strings.Split(source, "/")[0] == strings.Split(target, "/")[0]

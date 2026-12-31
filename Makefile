@@ -8,7 +8,7 @@ check: ## formatting, vet, lint, file size, pinned actions
 test:
 	go test -race -count=1 ./...
 
-integration: ## needs BASALGO_TEST_POSTGRES_URL, a superuser on a disposable server
+integration: ## needs BASALGO_TEST_POSTGRES_URL (a superuser on a disposable server) and BASALGO_TEST_REDIS_URL
 	CI=1 go test -race -count=1 -tags integration ./...
 
 image:

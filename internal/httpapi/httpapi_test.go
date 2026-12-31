@@ -12,6 +12,16 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
+func newServer(t *testing.T, inFlight int, metrics prometheus.Registerer, routes ...Route) http.Handler {
+	t.Helper()
+	h, err := New(Config{Routes: routes, MaxInFlight: inFlight, Metrics: metrics,
+		Sessions: people{}, Limits: &limits{}, SessionCookie: "session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
 func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
@@ -21,11 +31,11 @@ func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 func TestFullProcessRefusesInsteadOfQueueingForever(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan struct{})
-	h := New([]Route{{"GET /slow", func(w http.ResponseWriter, _ *http.Request) {
+	h := newServer(t, 1, prometheus.NewRegistry(), Route{"GET /slow", Public, func(w http.ResponseWriter, _ *http.Request) {
 		entered <- struct{}{}
 		<-release
 		w.WriteHeader(http.StatusNoContent)
-	}}}, 1, prometheus.NewRegistry())
+	}})
 
 	first := make(chan int)
 	go func() { first <- do(h, "GET", "/slow", "").Code }()
@@ -51,7 +61,7 @@ func TestFullProcessRefusesInsteadOfQueueingForever(t *testing.T) {
 }
 
 func TestSlowUploadHoldsNoSlot(t *testing.T) {
-	h := New([]Route{{"POST /x", func(w http.ResponseWriter, _ *http.Request) {}}}, 1, prometheus.NewRegistry())
+	h := newServer(t, 1, prometheus.NewRegistry(), Route{"POST /x", Public, func(w http.ResponseWriter, _ *http.Request) {}})
 	body, upload := io.Pipe()
 	slow := make(chan int)
 	go func() {
@@ -73,7 +83,7 @@ func TestSlowUploadHoldsNoSlot(t *testing.T) {
 
 func TestPanicAnswers500AndReleasesTheSlot(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	h := New([]Route{{"GET /panic", func(http.ResponseWriter, *http.Request) { panic("boom") }}}, 1, registry)
+	h := newServer(t, 1, registry, Route{"GET /panic", Public, func(http.ResponseWriter, *http.Request) { panic("boom") }})
 	for range 2 {
 		rec := do(h, "GET", "/panic", "")
 		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "boom") {
@@ -87,7 +97,7 @@ func TestPanicAnswers500AndReleasesTheSlot(t *testing.T) {
 
 func TestUnknownPathsShareOneSeries(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	h := New(nil, 1, registry)
+	h := newServer(t, 1, registry)
 	do(h, "GET", "/a", "")
 	do(h, "GET", "/b", "")
 	if n, err := testutil.GatherAndCount(registry, "http_request_duration_seconds"); err != nil || n != 1 {
@@ -96,7 +106,7 @@ func TestUnknownPathsShareOneSeries(t *testing.T) {
 }
 
 func TestBodyLimit(t *testing.T) {
-	h := New([]Route{{"POST /x", func(http.ResponseWriter, *http.Request) {}}}, 1, prometheus.NewRegistry())
+	h := newServer(t, 1, prometheus.NewRegistry(), Route{"POST /x", Public, func(http.ResponseWriter, *http.Request) {}})
 	if code := do(h, "POST", "/x", strings.Repeat("a", maxBody)).Code; code != http.StatusOK {
 		t.Errorf("body at the limit = %d", code)
 	}

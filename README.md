@@ -1,10 +1,13 @@
 # Basalgo
 
-A SaaS boilerplate in Go, built to serve many users from very little hardware. One 27 MB
-image runs three commands: `api`, `worker` and `migrate`. Postgres is the only dependency.
+A SaaS boilerplate in Go, built to serve many users from very little hardware. One image,
+11 MB to download, runs three commands: `api`, `worker` and `migrate`. It needs Postgres, Redis
+and an SMTP server.
 
-**Status: skeleton.** There is no sign-in, tenant, payment, Redis or Kubernetes manifest yet.
-Do not expose it.
+**What works:** sign-in with a code sent by email, companies with owners, admins and members,
+invitations, and isolation between companies enforced by Postgres. **What does not exist yet:**
+passkeys, Google or Microsoft sign-in, payments, Kubernetes manifests, backups. Nobody outside
+the project has reviewed its security.
 
 ## Try it
 
@@ -12,10 +15,12 @@ You need Docker.
 
 ```sh
 make up
-curl localhost:8080/v1/pings -d '{"message":"hello"}'   # 202, with an id
-curl localhost:8080/v1/pings/<id>                       # processed_at is set by the worker
 make down
 ```
+
+Open http://localhost:8080 and sign in with any address. The email arrives at
+http://localhost:8025, not in a real inbox. The example API works in the same browser session:
+`POST /v1/companies/<company>/pings` with `{"message": "hello"}`.
 
 If port 5432 is taken, set `BASALGO_POSTGRES_PORT`.
 
@@ -30,10 +35,24 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
 - **Its code is its own.** A module cannot import another module, and the platform cannot
   import a module: a test fails the build. What one needs from another is an interface,
   filled in `modules.go`. That is what lets a module move to its own service later.
+- **Its routes say who may call them:** `Public`, `SignedIn`, `Member`, `Admin` or `Owner`. A
+  route that does not say stops the start. From `Member` on, the path contains `{company}`.
+- **Its tables carry `tenant_id` and a row-level security policy.** Tests read the module list
+  and fail when a table has no protection or an outsider reaches a route.
 - **It scales by process.** API and worker replicas carry all enabled modules.
 
 ## How it works
 
+- **Isolation has two locks.** The HTTP layer checks the session and the role before a handler
+  runs, and answers 404 to outsiders. Below it, `auth.InTx` tells Postgres who is asking, and
+  row-level security hides every other company's rows even from a wrong query. Jobs name their
+  company with `auth.Scope`.
+- **There are no passwords.** A code has 8 digits, works once, for 10 minutes and 5 tries, and
+  only in the browser that asked for it. The database keeps hashes of codes and session tokens.
+  The queue keeps each email, code included, for about a day after it is sent.
+- **Redis only counts.** It holds rate limits. When it is down, people who are signed in keep
+  working without limits, and new sign-ins stop with a 503.
+- **Pages are HTML from Go.** There is no JavaScript, and the security policy forbids it.
 - **API and worker are separate processes.** The API writes a row and its job in one
   transaction, so neither exists without the other. The worker runs the job. Each can stop,
   restart or scale alone. The queue is [River](https://riverqueue.com), on Postgres.
@@ -43,7 +62,7 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
   at 5 seconds.
 - **The app role owns nothing.** `basalgo_migrate` owns the tables, `basalgo_app` gets only
   what each migration grants. A process started with a role that bypasses row-level security
-  refuses to run, so tenant isolation can rely on Postgres.
+  refuses to run.
 - **Migrations run first, on their own.** The API and the worker refuse an older schema and
   accept a newer one, so each migration must leave the previous release working.
 - **Shutdown loses nothing accepted.** On SIGTERM the API turns unready, keeps serving for
@@ -55,18 +74,24 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
 ## Load
 
 Measured on 2026-12-31 with `make load` on a 4-core machine that also ran the load generator.
-The API had half a CPU and 128 MiB, Postgres one CPU and 512 MiB. One request in ten was a
-write with a job.
+The API had half a CPU and 128 MiB, Postgres one CPU and 512 MiB, Redis a quarter of a CPU and
+64 MiB. The tables held 100,000 people and companies. 1,000 of them sent requests, each with a
+session, a role check, a rate limit and row-level security. One in ten was a write with a job.
 
 | Requests per second | Served | p50 | p99 | API memory |
 |---|---|---|---|---|
-| 1,000 | 100% | 0.5 ms | 2 ms | 8 MiB |
-| 3,000 | 100% | 0.5 ms | 29 ms | 15 MiB |
-| 8,000 | 44%, the rest refused with 503 | 39 ms | 139 ms | 41 MiB |
+| 1,000 | 100% | 1 ms | 126 ms | 17 MiB |
+| 2,000 | 99.8% | 13 ms | 144 ms | 24 MiB |
+| 4,000 | 46%, the rest refused with 503 | 50 ms | 197 ms | 35 MiB |
 
-At 3,000 a second, 100,000 people could each make a request every 33 seconds. This does not
-prove that a finished product will: the demo query is one row by primary key on a small table,
-with no sign-in, TLS or slow clients, and 100,000 open connections were not tried. Run it
+About 2,000 a second is the ceiling of this hardware: 100,000 people could each make a request
+every 50 seconds. The API runs out of CPU first. With one CPU it served 2,500 a second, and
+then Postgres was the limit. Before sign-in and isolation existed, the same half CPU served
+3,000: each request now makes two more trips to Postgres to open and close its transaction, one
+to check the session and one to Redis.
+
+This does not prove that a finished product will do the same. The demo reads one row by primary
+key, there was no TLS and no slow client, and 100,000 open connections were not tried. Run it
 again with every feature.
 
 ## Configuration
@@ -76,6 +101,11 @@ again with every feature.
 | `BASALGO_DB_URL` | required | as `basalgo_app` |
 | `BASALGO_DB_MIGRATE_URL` | required by `migrate` | as `basalgo_migrate` |
 | `BASALGO_DB_BOOTSTRAP_URL` | empty | superuser; lets `migrate` create the two roles |
+| `BASALGO_REDIS_URL` | required by `api` | `redis://` or `rediss://` |
+| `BASALGO_PUBLIC_URL` | required by `api` | `https://` and the host people open; plain HTTP only on localhost |
+| `BASALGO_PROXY_HOPS` | `0` | proxies in front of the API that append to `X-Forwarded-For`. If wrong, rate limits by address are wrong |
+| `BASALGO_SMTP_URL` | required by `worker` | `smtps://user:pass@host` or `smtp://user:pass@host:587`, both with TLS |
+| `BASALGO_MAIL_FROM` | required by `worker` | `Name <address>` |
 | `BASALGO_DB_MAX_CONNS` | `10` | per process: replicas × this must fit Postgres |
 | `BASALGO_HTTP_ADDR` | `:8080` | public API |
 | `BASALGO_ADMIN_ADDR` | `:9090` | probes and metrics |
@@ -83,7 +113,7 @@ again with every feature.
 | `BASALGO_WORKER_CONCURRENCY` | `100` | jobs at once; also caps jobs per 100 ms |
 | `BASALGO_DRAIN_DELAY` | `5s` | API only |
 | `BASALGO_SHUTDOWN_TIMEOUT` | `15s` | with the drain, keep it under the pod's grace period |
-| `BASALGO_DEMO_ENABLED` | `false` | the unauthenticated example module; set it on all three processes |
+| `BASALGO_DEMO_ENABLED` | `false` | the example module; set it on all three processes |
 
 Without the bootstrap URL, create both roles first and grant `basalgo_migrate` CREATE on the
 database. The worker needs a direct connection or a session pooler, because it uses `LISTEN`.
@@ -94,8 +124,8 @@ Set `GOMEMLIMIT` a little under the container's memory limit.
 ```sh
 make check         # lint, file size, pinned actions
 make test          # unit tests
-make integration   # needs BASALGO_TEST_POSTGRES_URL, a superuser on a disposable server
-make smoke         # the real image: stops the worker, then checks that no job is lost
+make integration   # needs BASALGO_TEST_POSTGRES_URL (a superuser on a disposable server) and BASALGO_TEST_REDIS_URL
+make smoke         # the real image: signs in, stops the worker, checks that no job is lost
 make load          # RATE=3000 DURATION=15s make load
 ```
 

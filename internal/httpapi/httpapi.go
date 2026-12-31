@@ -1,5 +1,6 @@
-// Package httpapi wraps the public routes in the limits that let a small process survive a
-// burst: a bounded body, a deadline, and a cap on the requests worked on at once.
+// Package httpapi stands between the network and the handlers. It checks who may call each
+// route, and applies the limits that let a small process survive a burst: a bounded body, a
+// deadline, and a cap on the requests worked on at once.
 package httpapi
 
 import (
@@ -7,14 +8,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/chetto1983/basalgo/internal/limit"
+	"github.com/chetto1983/basalgo/internal/web"
 )
 
 const (
@@ -25,46 +31,81 @@ const (
 	queueWait = 250 * time.Millisecond
 )
 
-// Route is one public endpoint. Pattern follows http.ServeMux, method included.
+// Route is one endpoint. Pattern follows http.ServeMux, method included. Paths under /v1/
+// answer in JSON, the others with pages.
 type Route struct {
 	Pattern string
+	Access  Access
 	Handler http.HandlerFunc
 }
 
-// New returns the public handler. maxInFlight caps the requests that run together; twice as
-// many may wait.
-func New(routes []Route, maxInFlight int, metrics prometheus.Registerer) http.Handler {
+// Config is what the HTTP layer needs.
+type Config struct {
+	Routes []Route
+	// MaxInFlight caps the requests that run together. Twice as many may wait.
+	MaxInFlight int
+	Metrics     prometheus.Registerer
+	Sessions    Authenticator
+	Limits      Limiter
+	// SessionCookie is the name of the cookie that holds the token.
+	SessionCookie string
+	// ProxyHops is how many trusted proxies append to X-Forwarded-For.
+	ProxyHops int
+}
+
+// New returns the public handler. It refuses a route whose access is missing or unenforceable.
+func New(cfg Config) (http.Handler, error) {
 	s := &server{
 		mux:   http.NewServeMux(),
-		slots: make(chan struct{}, maxInFlight),
-		queue: make(chan struct{}, 2*maxInFlight),
+		slots: make(chan struct{}, cfg.MaxInFlight),
+		queue: make(chan struct{}, 2*cfg.MaxInFlight),
 		latency: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "http_request_duration_seconds",
 			Help:    "Time from the complete request to the end of the response, by route and status.",
 			Buckets: []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5},
 		}, []string{"route", "status"}),
+		sessions:      cfg.Sessions,
+		limits:        cfg.Limits,
+		sessionCookie: cfg.SessionCookie,
+		proxyHops:     cfg.ProxyHops,
 	}
-	metrics.MustRegister(s.latency)
-	for _, r := range routes {
-		s.mux.HandleFunc(r.Pattern, r.Handler)
+	cfg.Metrics.MustRegister(s.latency)
+	s.mux.HandleFunc("GET "+web.StylesheetPath, web.Stylesheet)
+	for _, r := range cfg.Routes {
+		inCompany := strings.Contains(r.Pattern, "/{company}")
+		if r.Access <= undeclared || r.Access > Owner || inCompany != (r.Access >= Member) {
+			return nil, fmt.Errorf("route %q: its access does not match its path", r.Pattern)
+		}
+		s.mux.HandleFunc(r.Pattern, s.guard(r))
 	}
-	return s
+	return s, nil
 }
 
 type server struct {
-	mux          *http.ServeMux
-	slots, queue chan struct{}
-	latency      *prometheus.HistogramVec
+	mux           *http.ServeMux
+	slots, queue  chan struct{}
+	latency       *prometheus.HistogramVec
+	crossOrigin   http.CrossOriginProtection
+	sessions      Authenticator
+	limits        Limiter
+	sessionCookie string
+	proxyHops     int
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Cookies travel with requests that other sites cause, so those are refused here, once
+	// for every route that changes something.
+	if err := s.crossOrigin.Check(r); err != nil {
+		WriteError(w, r, http.StatusForbidden, "cross_origin", "This request came from another site.")
+		return
+	}
 	// The body is read before a slot is taken, so a slow upload cannot hold one.
 	if !readBody(w, r) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 	defer cancel()
-	r = r.WithContext(ctx)
+	r = r.WithContext(context.WithValue(ctx, addressKey{}, resolveAddress(r, s.proxyHops)))
 
 	start := time.Now()
 	rec := &recorder{ResponseWriter: w}
@@ -72,7 +113,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if p := recover(); p != nil {
 			slog.Error("panic in handler", "route", r.Pattern, "panic", p, "stack", string(debug.Stack()))
 			if rec.status == 0 {
-				WriteError(rec, http.StatusInternalServerError, "internal", "Internal error.")
+				WriteError(rec, r, http.StatusInternalServerError, "internal", "Internal error.")
 			}
 		}
 		// r.Pattern is set by the mux. The raw path never becomes a label: clients choose it.
@@ -85,7 +126,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if !s.acquire(ctx) {
 		rec.Header().Set("Retry-After", "1")
-		WriteError(rec, http.StatusServiceUnavailable, "overloaded", "Too many requests in progress. Retry shortly.")
+		WriteError(rec, r, http.StatusServiceUnavailable, "overloaded", "Too many requests in progress. Retry shortly.")
 		return
 	}
 	defer func() { <-s.slots }()
@@ -122,9 +163,9 @@ func readBody(w http.ResponseWriter, r *http.Request) bool {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			WriteError(w, http.StatusRequestEntityTooLarge, "body_too_large", "The body exceeds 64 KiB.")
+			WriteError(w, r, http.StatusRequestEntityTooLarge, "body_too_large", "The body exceeds 64 KiB.")
 		} else {
-			WriteError(w, http.StatusBadRequest, "body_unreadable", "The body could not be read.")
+			WriteError(w, r, http.StatusBadRequest, "body_unreadable", "The body could not be read.")
 		}
 		return false
 	}
@@ -176,12 +217,17 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
 
-// WriteError answers with a stable machine code and a sentence for people.
-func WriteError(w http.ResponseWriter, status int, code, message string) {
+// WriteError answers with a page, or on the API with a stable code and the same sentence.
+func WriteError(w http.ResponseWriter, r *http.Request, status int, code, message string) {
+	if !isAPI(r) {
+		web.Error(w, r, status, message)
+		return
+	}
 	type detail struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
@@ -193,10 +239,15 @@ func WriteError(w http.ResponseWriter, status int, code, message string) {
 // because the client may retry it.
 func Fail(w http.ResponseWriter, r *http.Request, err error) {
 	slog.Error("request failed", "route", r.Pattern, "error", err)
-	if r.Context().Err() != nil {
-		w.Header().Set("Retry-After", "1")
-		WriteError(w, http.StatusServiceUnavailable, "timeout", "The request took too long. Retry shortly.")
+	if errors.Is(err, limit.ErrUnavailable) {
+		w.Header().Set("Retry-After", "5")
+		WriteError(w, r, http.StatusServiceUnavailable, "unavailable", "This is not available right now. Try again in a minute.")
 		return
 	}
-	WriteError(w, http.StatusInternalServerError, "internal", "Internal error.")
+	if r.Context().Err() != nil {
+		w.Header().Set("Retry-After", "1")
+		WriteError(w, r, http.StatusServiceUnavailable, "timeout", "The request took too long. Retry shortly.")
+		return
+	}
+	WriteError(w, r, http.StatusInternalServerError, "internal", "Internal error.")
 }

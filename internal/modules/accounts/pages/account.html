@@ -1,0 +1,13 @@
+{{define "title"}}Your account{{end}}
+{{define "main"}}<h1>Your account</h1>
+<p>{{.User.Email}}</p>
+{{with .Data.Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
+<form class="stack" method="post" action="/account">
+<label for="name">Name</label>
+<input id="name" name="name" autocomplete="name" required maxlength="100" value="{{.Data.Name}}">
+<button class="primary">Save name</button>
+</form>
+<h2>Where you are signed in</h2>
+{{$current := .User.SessionID}}
+<ul class="rows">{{range .Data.Sessions}}<li><span class="who">{{.Device}}<span class="muted">since {{.CreatedAt.UTC.Format "2 January 2006, 15:04"}} UTC</span></span>{{if eq .ID $current}}<span class="muted">this one</span>{{end}}</li>{{end}}</ul>
+{{if gt (len .Data.Sessions) 1}}<form method="post" action="/account/sign-out-others"><p><button class="danger">Sign out everywhere else</button></p></form>{{end}}{{end}}

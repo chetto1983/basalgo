@@ -32,7 +32,7 @@ func NewInserter(pool *pgxpool.Pool) (*Client, error) {
 
 // NewWorker returns a client that runs up to concurrency jobs at once. After softStop from
 // the start of a shutdown it cancels the jobs still running; River retries them.
-func NewWorker(pool *pgxpool.Pool, workers *river.Workers, concurrency int, softStop time.Duration, metrics prometheus.Registerer) (*Client, error) {
+func NewWorker(pool *pgxpool.Pool, workers *river.Workers, periodic []*river.PeriodicJob, concurrency int, softStop time.Duration, metrics prometheus.Registerer) (*Client, error) {
 	duration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "job_duration_seconds",
 		Help:    "Time spent in one attempt of a job, by kind and result.",
@@ -45,6 +45,7 @@ func NewWorker(pool *pgxpool.Pool, workers *river.Workers, concurrency int, soft
 		Queues:          map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: concurrency}},
 		SoftStopTimeout: softStop,
 		Workers:         workers,
+		PeriodicJobs:    periodic,
 		Middleware: []rivertype.Middleware{river.WorkerMiddlewareFunc(
 			func(ctx context.Context, job *rivertype.JobRow, work func(context.Context) error) error {
 				start := time.Now()

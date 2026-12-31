@@ -35,12 +35,17 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
         env:
           POSTGRES_PASSWORD: ci-only
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 1s --health-retries 60
+      redis:
+        image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 1s --health-retries 60
     env:
+      BASALGO_TEST_REDIS_URL: redis://127.0.0.1:6379/0
       BASALGO_TEST_POSTGRES_URL: postgres://postgres:ci-only@127.0.0.1:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

@@ -1,0 +1,15 @@
+{{define "title"}}Your companies{{end}}
+{{define "main"}}<h1>Your companies</h1>
+{{with .Data.Invitations}}<h2>Invitations</h2>
+<ul class="rows">{{range .}}<li><span class="who"><strong>{{.Company}}</strong><span class="muted">invites you as {{.Role}}</span></span>
+<span class="actions"><form method="post" action="/invitations/{{.ID}}/accept"><button class="primary">Accept</button></form>
+<form method="post" action="/invitations/{{.ID}}/decline"><button>Decline</button></form></span></li>{{end}}</ul>
+<h2>Member of</h2>{{end}}
+{{with .Data.Companies}}<ul class="rows">{{range .}}<li><a class="who" href="/c/{{.Slug}}">{{.Name}}</a><span class="muted">{{.Role}}</span></li>{{end}}</ul>
+{{else}}<p class="muted">You are not in a company yet. Create one, or ask a colleague to invite {{.User.Email}}.</p>{{end}}
+<h2>Create a company</h2>
+{{with .Data.Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
+<form class="inline fill" method="post" action="/companies">
+<input name="name" aria-label="Company name" placeholder="Company name" required maxlength="100">
+<button class="primary">Create company</button>
+</form>{{end}}

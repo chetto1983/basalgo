@@ -13,16 +13,28 @@ import (
 	"github.com/chetto1983/basalgo/internal/jobs"
 )
 
+// Deps is what the platform lends to a module's routes.
+type Deps struct {
+	Pool   *pgxpool.Pool
+	Queue  *jobs.Client
+	Limits httpapi.Limiter
+	// PublicURL is the address people use, with no trailing slash.
+	PublicURL string
+}
+
 // Module is one feature. Only Name is required.
 type Module struct {
 	// Name is also the module's Postgres schema.
 	Name string
-	// Migrations holds NNNN_name.up.sql files that create objects in that schema only.
+	// Migrations holds NNNN_name.up.sql files that create objects in that schema only. A
+	// table with a tenant_id must enable row-level security: a test checks it.
 	Migrations fs.FS
 	// Routes runs in the API process.
-	Routes func(pool *pgxpool.Pool, queue *jobs.Client) []httpapi.Route
+	Routes func(Deps) []httpapi.Route
 	// Jobs runs in the worker process.
 	Jobs func(workers *river.Workers, pool *pgxpool.Pool)
+	// Periodic jobs are inserted by one worker, however many there are.
+	Periodic []*river.PeriodicJob
 }
 
 // Schemas lists the schemas of the modules that have one, in order.

@@ -1,0 +1,10 @@
+{{define "title"}}Enter the code{{end}}
+{{define "main"}}<h1>Enter the code</h1>
+<p>We sent 8 digits to your email address. They work for 10 minutes.</p>
+{{with .Data.Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
+<form class="stack" method="post" action="/login/code">
+<label for="code">Code</label>
+<input class="code" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="12" autofocus>
+<button class="primary">Sign in</button>
+</form>
+<p class="muted">Nothing after a minute? Look in spam, or <a href="/login">ask for another code</a>.</p>{{end}}

@@ -1,0 +1,9 @@
+{{define "title"}}Sign in{{end}}
+{{define "main"}}<h1>Sign in or create an account</h1>
+<p>We will email you a code. There is no password.</p>
+{{with .Data.Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
+<form class="stack" method="post" action="/login">
+<label for="email">Email address</label>
+<input id="email" name="email" type="email" autocomplete="email" required maxlength="254" value="{{.Data.Email}}">
+<button class="primary">Email me a code</button>
+</form>{{end}}

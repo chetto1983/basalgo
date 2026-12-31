@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"time"
@@ -15,6 +16,16 @@ type Config struct {
 	// MigrateURL and BootstrapURL are read by `basalgo migrate` only.
 	MigrateURL   string
 	BootstrapURL string
+
+	// RedisURL is read by the API, SMTPURL and MailFrom by the worker.
+	RedisURL string
+	SMTPURL  string
+	MailFrom string
+	// PublicURL is the address people open, with no trailing slash.
+	PublicURL string
+	// ProxyHops is how many proxies in front of the API append to X-Forwarded-For. A wrong
+	// number lets clients invent their address, or makes all of them share one.
+	ProxyHops int
 
 	DatabaseMaxConns int
 	HTTPAddr         string
@@ -39,11 +50,16 @@ func Load(getenv func(string) string) (Config, error) {
 		DatabaseURL:       getenv("BASALGO_DB_URL"),
 		MigrateURL:        getenv("BASALGO_DB_MIGRATE_URL"),
 		BootstrapURL:      getenv("BASALGO_DB_BOOTSTRAP_URL"),
+		RedisURL:          getenv("BASALGO_REDIS_URL"),
+		SMTPURL:           getenv("BASALGO_SMTP_URL"),
+		MailFrom:          getenv("BASALGO_MAIL_FROM"),
+		PublicURL:         r.publicURL("BASALGO_PUBLIC_URL"),
+		ProxyHops:         r.integer("BASALGO_PROXY_HOPS", 0, 0),
 		HTTPAddr:          r.text("BASALGO_HTTP_ADDR", ":8080"),
 		AdminAddr:         r.text("BASALGO_ADMIN_ADDR", ":9090"),
-		DatabaseMaxConns:  r.positive("BASALGO_DB_MAX_CONNS", 10),
-		WorkerConcurrency: r.positive("BASALGO_WORKER_CONCURRENCY", 100),
-		MaxInFlight:       r.positive("BASALGO_MAX_IN_FLIGHT", 96),
+		DatabaseMaxConns:  r.integer("BASALGO_DB_MAX_CONNS", 10, 1),
+		WorkerConcurrency: r.integer("BASALGO_WORKER_CONCURRENCY", 100, 1),
+		MaxInFlight:       r.integer("BASALGO_MAX_IN_FLIGHT", 96, 1),
 		DrainDelay:        r.duration("BASALGO_DRAIN_DELAY", 5*time.Second),
 		ShutdownTimeout:   r.duration("BASALGO_SHUTDOWN_TIMEOUT", 15*time.Second),
 		DemoEnabled:       r.boolean("BASALGO_DEMO_ENABLED"),
@@ -77,15 +93,30 @@ func (r *reader) text(key, fallback string) string {
 	return fallback
 }
 
-func (r *reader) positive(key string, fallback int) int {
+// publicURL accepts plain HTTP only on this machine, because session cookies travel on it.
+func (r *reader) publicURL(key string) string {
+	raw := r.getenv(key)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err == nil && u.Host != "" && (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.User == nil &&
+		(u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1")) {
+		return u.Scheme + "://" + u.Host
+	}
+	r.errs = append(r.errs, fmt.Errorf("%s must be https://host, or http://localhost", key))
+	return ""
+}
+
+func (r *reader) integer(key string, fallback, least int) int {
 	raw := r.getenv(key)
 	if raw == "" {
 		return fallback
 	}
 	// Bounded so that it fits the int32 pgx takes.
 	n, err := strconv.ParseInt(raw, 10, 32)
-	if err != nil || n < 1 {
-		r.errs = append(r.errs, fmt.Errorf("%s must be a positive integer", key))
+	if err != nil || n < int64(least) {
+		r.errs = append(r.errs, fmt.Errorf("%s must be an integer from %d", key, least))
 		return fallback
 	}
 	return int(n)

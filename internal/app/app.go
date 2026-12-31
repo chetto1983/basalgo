@@ -21,6 +21,8 @@ import (
 	"github.com/chetto1983/basalgo/internal/db"
 	"github.com/chetto1983/basalgo/internal/httpapi"
 	"github.com/chetto1983/basalgo/internal/jobs"
+	"github.com/chetto1983/basalgo/internal/limit"
+	"github.com/chetto1983/basalgo/internal/mail"
 	"github.com/chetto1983/basalgo/internal/module"
 	"github.com/chetto1983/basalgo/internal/modules"
 )
@@ -52,6 +54,9 @@ func Migrate(ctx context.Context, cfg config.Config) error {
 
 // API serves the public HTTP routes until ctx ends.
 func API(ctx context.Context, cfg config.Config) error {
+	if err := config.Require("BASALGO_REDIS_URL", cfg.RedisURL, "BASALGO_PUBLIC_URL", cfg.PublicURL); err != nil {
+		return err
+	}
 	p, err := start(ctx, cfg)
 	if err != nil {
 		return err
@@ -62,15 +67,29 @@ func API(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return fmt.Errorf("job client: %w", err)
 	}
+	limits, err := limit.Open(ctx, cfg.RedisURL, p.metrics)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = limits.Close() }()
+	deps := module.Deps{Pool: p.pool, Queue: queue, Limits: limits, PublicURL: cfg.PublicURL}
 	var routes []httpapi.Route
 	for _, m := range p.modules {
 		if m.Routes != nil {
-			routes = append(routes, m.Routes(p.pool, queue)...)
+			routes = append(routes, m.Routes(deps)...)
 		}
+	}
+	handler, err := httpapi.New(httpapi.Config{
+		Routes: routes, MaxInFlight: cfg.MaxInFlight, Metrics: p.metrics, Limits: limits,
+		Sessions: modules.Sessions(p.pool), SessionCookie: modules.SessionCookie(cfg.PublicURL),
+		ProxyHops: cfg.ProxyHops,
+	})
+	if err != nil {
+		return err
 	}
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.New(routes, cfg.MaxInFlight, p.metrics),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -97,6 +116,13 @@ func API(ctx context.Context, cfg config.Config) error {
 
 // Worker runs jobs until ctx ends.
 func Worker(ctx context.Context, cfg config.Config) error {
+	if err := config.Require("BASALGO_SMTP_URL", cfg.SMTPURL, "BASALGO_MAIL_FROM", cfg.MailFrom); err != nil {
+		return err
+	}
+	sender, err := mail.New(cfg.SMTPURL, cfg.MailFrom)
+	if err != nil {
+		return err
+	}
 	p, err := start(ctx, cfg)
 	if err != nil {
 		return err
@@ -104,17 +130,15 @@ func Worker(ctx context.Context, cfg config.Config) error {
 	defer p.pool.Close()
 
 	workers := river.NewWorkers()
-	hasJobs := false
+	mail.AddWorker(workers, sender)
+	var periodic []*river.PeriodicJob
 	for _, m := range p.modules {
 		if m.Jobs != nil {
 			m.Jobs(workers, p.pool)
-			hasJobs = true
 		}
+		periodic = append(periodic, m.Periodic...)
 	}
-	if !hasJobs {
-		return errors.New("no enabled module has jobs, so there is nothing to work on")
-	}
-	client, err := jobs.NewWorker(p.pool, workers, cfg.WorkerConcurrency, cfg.ShutdownTimeout, p.metrics)
+	client, err := jobs.NewWorker(p.pool, workers, periodic, cfg.WorkerConcurrency, cfg.ShutdownTimeout, p.metrics)
 	if err != nil {
 		return fmt.Errorf("job client: %w", err)
 	}

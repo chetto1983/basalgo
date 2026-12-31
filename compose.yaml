@@ -1,7 +1,7 @@
 # Local stack. The passwords are public: never reuse them, and never expose these ports.
 x-basalgo: &basalgo
   image: basalgo:local
-  environment:
+  environment: &environment
     BASALGO_DB_URL: postgres://basalgo_app:local-only@postgres:5432/basalgo?sslmode=disable
     BASALGO_DEMO_ENABLED: "true"
     GOMEMLIMIT: 100MiB
@@ -11,7 +11,7 @@ x-basalgo: &basalgo
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   mem_limit: 128m
-  cpus: 0.5
+  cpus: ${BASALGO_CPUS:-0.5}
   stop_grace_period: 30s
 
 services:
@@ -42,14 +42,43 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
 
+  # Only counters live here, so nothing is written to disk and old ones may be dropped.
+  redis:
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    command: [redis-server, --save, "", --maxmemory, 48mb, --maxmemory-policy, allkeys-lru]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 1s
+      retries: 60
+    mem_limit: 64m
+    cpus: 0.25
+
+  # Catches every email. Read them on http://localhost:8025.
+  mailpit:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    ports: ["127.0.0.1:8025:8025"]
+    mem_limit: 64m
+
   api:
     <<: *basalgo
     command: [api]
+    environment:
+      <<: *environment
+      BASALGO_REDIS_URL: redis://redis:6379/0
+      BASALGO_PUBLIC_URL: http://localhost:8080
+      BASALGO_PROXY_HOPS: ${BASALGO_PROXY_HOPS:-0}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
     ports: ["127.0.0.1:8080:8080", "127.0.0.1:9090:9090"]
 
   worker:
     <<: *basalgo
     command: [worker]
+    environment:
+      <<: *environment
+      BASALGO_SMTP_URL: smtp://mailpit:1025?tls=none
+      BASALGO_MAIL_FROM: Basalgo <no-reply@example.com>
     ports: ["127.0.0.1:9091:9090"]
 
 volumes:

@@ -16,7 +16,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.DemoEnabled {
-		t.Error("the unauthenticated demo must be off by default")
+		t.Error("the demo must be off by default")
 	}
 	// Kubernetes kills a pod 30s after SIGTERM, and a cancelled job gets 5s to return.
 	if total := cfg.DrainDelay + cfg.ShutdownTimeout + 5*time.Second; total > 30*time.Second {
@@ -31,6 +31,8 @@ func TestLoadReportsEveryMalformedValue(t *testing.T) {
 		"BASALGO_DRAIN_DELAY":        "-1s",
 		"BASALGO_SHUTDOWN_TIMEOUT":   "15",
 		"BASALGO_DEMO_ENABLED":       "si",
+		"BASALGO_PROXY_HOPS":         "-1",
+		"BASALGO_PUBLIC_URL":         "http://app.example.com",
 	}
 	_, err := Load(env(bad))
 	if err == nil {
@@ -50,5 +52,21 @@ func TestRequireNamesEveryMissingVariable(t *testing.T) {
 	}
 	if err := Require("A", "set"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPublicURL(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://app.example.com":      "https://app.example.com",
+		"https://app.example.com/":     "https://app.example.com",
+		"http://localhost:8080":        "http://localhost:8080",
+		"https://app.example.com/path": "",
+		"http://localhost.example.com": "",
+		"app.example.com":              "",
+	} {
+		cfg, err := Load(env(map[string]string{"BASALGO_PUBLIC_URL": raw}))
+		if cfg.PublicURL != want || (err == nil) != (want != "") {
+			t.Errorf("%s = %q, %v", raw, cfg.PublicURL, err)
+		}
 	}
 }
