@@ -18,15 +18,21 @@ import (
 	"github.com/chetto1983/basalgo/internal/apitest"
 	"github.com/chetto1983/basalgo/internal/auth"
 	"github.com/chetto1983/basalgo/internal/dbtest"
+	"github.com/chetto1983/basalgo/internal/idempotency"
 	"github.com/chetto1983/basalgo/internal/jobs"
 	"github.com/chetto1983/basalgo/internal/module"
 	"github.com/chetto1983/basalgo/internal/modules/pings"
+	"github.com/chetto1983/basalgo/internal/webhooks"
 )
 
-var schemas = module.Schemas([]module.Module{pings.Module()})
+var schemas = module.Schemas([]module.Module{idempotency.Module(), webhooks.Module(true), pings.Module()})
 
 // members signs everyone in as a member of the company they name, which has a fixed ID.
 type members struct{}
+
+func (members) AuthenticateKey(context.Context, string, string) (*auth.Principal, error) {
+	return nil, nil
+}
 
 func (members) Authenticate(_ context.Context, _, slug string) (*auth.Principal, error) {
 	const user = "11111111-1111-1111-1111-111111111111"

@@ -20,6 +20,7 @@ import (
 	"github.com/chetto1983/basalgo/internal/limit"
 	"github.com/chetto1983/basalgo/internal/module"
 	"github.com/chetto1983/basalgo/internal/modules/accounts"
+	"github.com/chetto1983/basalgo/internal/webhooks"
 )
 
 type stack struct {
@@ -31,7 +32,7 @@ type stack struct {
 
 func newStack(t *testing.T) stack {
 	t.Helper()
-	d := dbtest.Migrated(t, module.Schemas([]module.Module{accounts.Module(accounts.Options{})})...)
+	d := dbtest.Migrated(t, module.Schemas([]module.Module{webhooks.Module(true), accounts.Module(accounts.Options{})})...)
 	s := stack{t: t, app: dbtest.Open(t, d.App), owner: dbtest.Open(t, d.Migrate)}
 	s.api = apitest.New(t, s.app, accounts.Sessions{Pool: s.app}, apitest.Unlimited{}, accounts.Module(accounts.Options{}))
 	return s

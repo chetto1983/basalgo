@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -77,14 +76,7 @@ func TestCompanyLeavesWithItsDataAndNothingStays(t *testing.T) {
 	for _, name := range []string{"Acme", "Rival"} {
 		slug := anna.CreateCompany(t, name)
 		tenants[slug] = text(`SELECT id::text FROM accounts.tenants WHERE slug = $1`, slug)
-		anna.Post("/c/"+slug+"/invitations", "email", "guest-of-"+slug+"@example.com", "role", "member")
-		anna.Do(httptest.NewRequest("POST", "/v1/companies/"+slug+"/pings", strings.NewReader(`{"message":"from `+slug+`"}`)))
-		if _, err := owner.Exec(ctx, `INSERT INTO billing.companies (tenant_id, customer_id) VALUES ($1, 'cus_' || $2)`, tenants[slug], slug); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := owner.Exec(ctx, `INSERT INTO accounts.support SELECT $1, id, 'x', now() + interval '1 hour' FROM accounts.users`, tenants[slug]); err != nil {
-			t.Fatal(err)
-		}
+		fill(t, owner, anna, slug)
 	}
 
 	rec := anna.Post("/c/acme/export")
@@ -119,6 +111,9 @@ func TestCompanyLeavesWithItsDataAndNothingStays(t *testing.T) {
 		if !strings.Contains(whole, want) {
 			t.Errorf("the export lacks %q: %s", want, whole)
 		}
+	}
+	if strings.Contains(whole, "whsec_") || strings.Contains(whole, "key_hash") {
+		t.Errorf("the export has secrets: %s", whole)
 	}
 	if strings.Contains(strings.ToLower(whole), "rival") {
 		t.Errorf("the export has rows of another company: %s", whole)
@@ -175,7 +170,7 @@ func TestCompanyLeavesWithItsDataAndNothingStays(t *testing.T) {
 		}
 	}
 	for table, n := range tenanted(t, owner, tenants["rival"]) {
-		if n != before[table] {
+		if n < before[table] { // more is right: the worker runs
 			t.Errorf("%s of another company went from %d rows to %d", table, before[table], n)
 		}
 	}

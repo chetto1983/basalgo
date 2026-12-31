@@ -34,6 +34,9 @@ type Module struct {
 	Migrations fs.FS
 	// Routes runs in the API process.
 	Routes func(Deps) []httpapi.Route
+	// OpenAPI describes the routes under /v1/ and the events the module publishes: paths,
+	// webhooks and components of an OpenAPI 3.1 document. A test compares it with Routes.
+	OpenAPI []byte
 	// Jobs runs in the worker process.
 	Jobs func(workers *river.Workers, pool *pgxpool.Pool)
 	// Forget deletes what the module keeps about a company outside our database, before the

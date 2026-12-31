@@ -5,12 +5,15 @@ package modules
 import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/chetto1983/basalgo/internal/apidoc"
 	"github.com/chetto1983/basalgo/internal/config"
 	"github.com/chetto1983/basalgo/internal/httpapi"
+	"github.com/chetto1983/basalgo/internal/idempotency"
 	"github.com/chetto1983/basalgo/internal/module"
 	"github.com/chetto1983/basalgo/internal/modules/accounts"
 	"github.com/chetto1983/basalgo/internal/modules/billing"
 	"github.com/chetto1983/basalgo/internal/modules/pings"
+	"github.com/chetto1983/basalgo/internal/webhooks"
 )
 
 // Enabled returns the modules in migration order: one that references another's tables comes
@@ -34,7 +37,8 @@ func Enabled(cfg config.Config) ([]module.Module, error) {
 			o.Outside = append(o.Outside, m.Forget)
 		}
 	}
-	return append([]module.Module{accounts.Module(o)}, features...), nil
+	enabled := append([]module.Module{idempotency.Module(), webhooks.Module(cfg.WebhooksAllowPrivate), accounts.Module(o)}, features...)
+	return append(enabled, apidoc.Module(enabled)), nil
 }
 
 // Sessions is how the HTTP layer learns who is asking.

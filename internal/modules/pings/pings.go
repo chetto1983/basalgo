@@ -20,12 +20,17 @@ import (
 
 	"github.com/chetto1983/basalgo/internal/auth"
 	"github.com/chetto1983/basalgo/internal/httpapi"
+	"github.com/chetto1983/basalgo/internal/idempotency"
 	"github.com/chetto1983/basalgo/internal/jobs"
 	"github.com/chetto1983/basalgo/internal/module"
+	"github.com/chetto1983/basalgo/internal/webhooks"
 )
 
 //go:embed migrations
 var files embed.FS
+
+//go:embed openapi.json
+var openAPI []byte
 
 // Module returns the feature.
 func Module() module.Module {
@@ -33,7 +38,7 @@ func Module() module.Module {
 	if err != nil {
 		panic(err) // the directory is embedded at build time
 	}
-	return module.Module{Name: "pings", Migrations: migrations, Routes: routes, Jobs: addJobs}
+	return module.Module{Name: "pings", Migrations: migrations, OpenAPI: openAPI, Routes: routes, Jobs: addJobs}
 }
 
 const maxMessage = 200 // characters, as the table's CHECK
@@ -80,21 +85,15 @@ func (h handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	tenant := auth.From(r.Context()).Tenant
 	p := ping{Message: in.Message}
-	err := auth.InTx(r.Context(), h.pool, func(tx pgx.Tx) error {
+	idempotency.Write(w, r, h.pool, in, func(tx pgx.Tx) (a idempotency.Answer, err error) {
 		row := tx.QueryRow(r.Context(),
 			`INSERT INTO pings.pings (tenant_id, message) VALUES ($1, $2) RETURNING id::text, created_at`, tenant.ID, p.Message)
 		if err := row.Scan(&p.ID, &p.CreatedAt); err != nil {
-			return err
+			return a, err
 		}
-		_, err := h.queue.InsertTx(r.Context(), tx, processArgs{TenantID: tenant.ID, PingID: p.ID}, nil)
-		return err
+		_, err = h.queue.InsertTx(r.Context(), tx, processArgs{TenantID: tenant.ID, PingID: p.ID}, nil)
+		return idempotency.Answer{Status: http.StatusAccepted, Location: "/v1/companies/" + tenant.Slug + "/pings/" + p.ID, Body: p}, err
 	})
-	if err != nil {
-		httpapi.Fail(w, r, err)
-		return
-	}
-	w.Header().Set("Location", "/v1/companies/"+tenant.Slug+"/pings/"+p.ID)
-	httpapi.WriteJSON(w, http.StatusAccepted, p)
 }
 
 func (h handler) get(w http.ResponseWriter, r *http.Request) {
@@ -129,8 +128,11 @@ type processor struct {
 // Work can run more than once for the same job, so the first processing time is kept.
 func (p *processor) Work(ctx context.Context, job *river.Job[processArgs]) error {
 	return auth.Scope{TenantID: job.Args.TenantID}.InTx(ctx, p.pool, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx,
+		tag, err := tx.Exec(ctx,
 			`UPDATE pings.pings SET processed_at = now() WHERE id = $1 AND processed_at IS NULL`, job.Args.PingID)
-		return err
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return webhooks.Publish(ctx, tx, river.ClientFromContext[pgx.Tx](ctx), "ping.processed", map[string]string{"id": job.Args.PingID})
 	})
 }

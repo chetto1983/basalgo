@@ -52,6 +52,8 @@ type Config struct {
 	DrainDelay      time.Duration
 	ShutdownTimeout time.Duration
 	DemoEnabled     bool
+	// WebhooksAllowPrivate lets webhooks reach private addresses, for tests on one machine.
+	WebhooksAllowPrivate bool
 }
 
 // OIDCProvider is an outside service that signs people in.
@@ -97,6 +99,8 @@ func Load(getenv func(string) string) (Config, error) {
 		DrainDelay:        r.duration("BASALGO_DRAIN_DELAY", 5*time.Second),
 		ShutdownTimeout:   r.duration("BASALGO_SHUTDOWN_TIMEOUT", 15*time.Second),
 		DemoEnabled:       r.boolean("BASALGO_DEMO_ENABLED"),
+
+		WebhooksAllowPrivate: r.boolean("BASALGO_WEBHOOKS_ALLOW_PRIVATE"),
 	}
 	return cfg, errors.Join(r.errs...)
 }

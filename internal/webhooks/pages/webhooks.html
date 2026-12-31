@@ -1,0 +1,19 @@
+{{define "title"}}Webhooks of {{.Data.Company.Name}}{{end}}
+{{define "main"}}{{$v := .Data}}{{$c := .Data.Company}}<p><a href="/c/{{$c.Slug}}">{{$c.Name}}</a></p>
+<h1>Webhooks</h1>
+<p class="muted">Your program hears what happens in {{$c.Name}} at an address of yours. <a href="/developers#webhooks">Events and how to check them</a>.</p>
+{{with .Data.Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{with .Data.Secret}}<h2>The secret of the new address</h2>
+<p role="status">Copy it now: it is not shown again. Your program needs it to check that messages come from here.</p>
+<p><input class="secret" aria-label="Secret" readonly value="{{.}}"></p>{{end}}
+{{with .Data.Endpoints}}<ul class="rows">{{range .}}<li><span class="who">{{.URL}}{{with .DisabledAt}}<span class="error">off since {{.UTC.Format "2 January 2006, 15:04 UTC"}}: it did not answer for a day</span>{{else}}<span class="muted">since {{.CreatedAt.UTC.Format "2 January 2006"}}</span>{{end}}</span>
+{{if $v.CanManage}}<span class="actions">{{if .DisabledAt}}<form method="post" action="/c/{{$c.Slug}}/webhooks/{{.ID}}/enable"><button>Turn on</button></form>{{else}}<form method="post" action="/c/{{$c.Slug}}/webhooks/{{.ID}}/test"><button>Send a test</button></form>{{end}}
+<form method="post" action="/c/{{$c.Slug}}/webhooks/{{.ID}}/delete"><button class="danger" aria-label="Delete {{.URL}}">Delete</button></form></span>{{end}}</li>{{end}}</ul>{{else}}<p class="muted">No addresses yet.</p>{{end}}
+{{if .Data.CanManage}}<h2>Add an address</h2>
+<form class="inline fill" method="post" action="/c/{{$c.Slug}}/webhooks">
+<input name="url" type="url" aria-label="Address" placeholder="https://example.com/webhooks" required maxlength="500">
+<button class="primary">Add</button>
+</form>{{end}}
+{{with .Data.Sent}}<h2>Last messages</h2>
+<ul class="rows">{{range .}}<li><span class="who">{{.Type}}: {{.State}}<span class="muted">{{.CreatedAt.UTC.Format "2 January 2006, 15:04 UTC"}} to {{.URL}}{{if .Attempts}}, {{.Attempts}} {{if eq .Attempts 1}}attempt{{else}}attempts{{end}}{{end}}{{with .Result}}, {{.}}{{end}}</span></span>
+{{if and $v.CanManage (ne .State "waiting")}}<form method="post" action="/c/{{$c.Slug}}/webhooks/deliveries/{{.ID}}/repeat"><button>Send again</button></form>{{end}}</li>{{end}}</ul>{{end}}{{end}}

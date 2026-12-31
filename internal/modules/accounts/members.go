@@ -16,6 +16,7 @@ import (
 	"github.com/chetto1983/basalgo/internal/limit"
 	"github.com/chetto1983/basalgo/internal/mail"
 	"github.com/chetto1983/basalgo/internal/web"
+	"github.com/chetto1983/basalgo/internal/webhooks"
 )
 
 const invitationLife = 7 * 24 * time.Hour
@@ -24,6 +25,12 @@ const invitationLife = 7 * 24 * time.Hour
 var invitationsPerCompany = limit.Rule{Name: "invitations", Max: 50, Window: 24 * time.Hour}
 
 type member struct{ ID, Name, Email, Role string }
+
+// memberEvent is what webhooks say about a member.
+type memberEvent struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+}
 
 type invited struct{ ID, Email, Role string }
 
@@ -218,6 +225,9 @@ func (h handler) removeMember(w http.ResponseWriter, r *http.Request) {
 		if err := audit.Record(ctx, tx, "member.remove", "removed "+who.Email); err != nil {
 			return err
 		}
+		if err := webhooks.Publish(ctx, tx, h.Queue, "member.leave", memberEvent{who.ID, who.Email}); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `DELETE FROM accounts.members WHERE tenant_id = $1 AND user_id = $2`, tenant.ID, who.ID)
 		return err
 	})
@@ -230,6 +240,9 @@ func (h handler) leaveCompany(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if err := audit.Record(r.Context(), tx, "member.leave", "left"); err != nil {
+			return err
+		}
+		if err := webhooks.Publish(r.Context(), tx, h.Queue, "member.leave", memberEvent{me.UserID, me.Email}); err != nil {
 			return err
 		}
 		_, err := tx.Exec(r.Context(), `DELETE FROM accounts.members WHERE tenant_id = $1 AND user_id = $2`, me.Tenant.ID, me.UserID)

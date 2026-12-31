@@ -28,6 +28,8 @@ var patterns = []struct {
 	{regexp.MustCompile(`sk-(?:or-)?[A-Za-z0-9]{16,}`), Placeholder},
 	// Payment provider keys and webhook secrets: sk_live_..., rk_test_..., whsec_....
 	{regexp.MustCompile(`(?:[sr]k_(?:live|test)|whsec)_[A-Za-z0-9]{16,}`), Placeholder},
+	// Our own API keys.
+	{regexp.MustCompile(`basalgo_[A-Z2-7]{26}`), Placeholder},
 	{regexp.MustCompile(`(AKIA|ASIA|AROA|AIDA|ANPA|ANVA|AIAA)[0-9A-Z]{16}`), Placeholder},
 	// JSON fields. The closing quote is optional so that a truncated value is still caught.
 	{regexp.MustCompile(`(?i)("(?:password|passwd|pwd|api[_-]?key|token|secret|client[_-]?secret)"\s*:\s*)"[^"]+"?`), `${1}"` + Placeholder + `"`},

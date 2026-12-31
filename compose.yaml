@@ -4,6 +4,7 @@ x-basalgo: &basalgo
   environment: &environment
     BASALGO_DB_URL: postgres://basalgo_app:local-only@postgres:5432/basalgo?sslmode=disable
     BASALGO_DEMO_ENABLED: "true"
+    BASALGO_WEBHOOKS_ALLOW_PRIVATE: "true"
     GOMEMLIMIT: 100MiB
   depends_on:
     migrate: {condition: service_completed_successfully}

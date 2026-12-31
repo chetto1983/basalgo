@@ -15,6 +15,7 @@ import (
 	"github.com/chetto1983/basalgo/internal/httpapi"
 	"github.com/chetto1983/basalgo/internal/limit"
 	"github.com/chetto1983/basalgo/internal/web"
+	"github.com/chetto1983/basalgo/internal/webhooks"
 )
 
 var companiesPerUser = limit.Rule{Name: "companies", Max: 10, Window: 24 * time.Hour}
@@ -173,6 +174,9 @@ func (h handler) answer(w http.ResponseWriter, r *http.Request, accept bool) {
 			if _, err := tx.Exec(r.Context(), `
 				INSERT INTO accounts.members (tenant_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
 				tenantID, me.UserID, role); err != nil {
+				return err
+			}
+			if err := webhooks.Publish(r.Context(), tx, h.Queue, "member.join", memberEvent{me.UserID, me.Email}); err != nil {
 				return err
 			}
 			return tx.QueryRow(r.Context(), `SELECT slug FROM accounts.tenants WHERE id = $1`, tenantID).Scan(&slug)

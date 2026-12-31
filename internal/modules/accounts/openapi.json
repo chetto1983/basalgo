@@ -1,0 +1,58 @@
+{
+  "paths": {
+    "/v1/companies/{company}": {
+      "get": {
+        "operationId": "getCompany",
+        "summary": "Read the company",
+        "responses": {"200": {"description": "The company.", "content": {"application/json": {
+          "schema": {"$ref": "#/components/schemas/Company"},
+          "example": {"slug": "acme", "name": "Acme", "created_at": "2027-01-04T09:30:00Z"}}}}}
+      }
+    },
+    "/v1/companies/{company}/members": {
+      "get": {
+        "operationId": "listMembers",
+        "summary": "List the members",
+        "description": "100 at a time. To get the next page, send the value of next as after. On the last page next is null.",
+        "parameters": [{"name": "after", "in": "query", "description": "The value of next from the previous page.", "schema": {"type": "string", "format": "uuid"}}],
+        "responses": {"200": {"description": "One page of members.", "content": {"application/json": {
+          "schema": {"type": "object", "required": ["members", "next"], "properties": {
+            "members": {"type": "array", "items": {"$ref": "#/components/schemas/Member"}},
+            "next": {"type": ["string", "null"]}}},
+          "example": {"members": [{"id": "0b9c1f0e-6f0a-4a52-9a53-0a4c0c3c9a11", "email": "anna@example.com", "name": "Anna", "role": "owner", "since": "2027-01-04T09:30:00Z"}], "next": null}}}}}
+      }
+    }
+  },
+  "webhooks": {
+    "member.join": {"post": {
+      "operationId": "memberJoin", "summary": "Someone joined the company",
+      "requestBody": {"content": {"application/json": {
+        "schema": {"$ref": "#/components/schemas/MemberEvent"},
+        "example": {"type": "member.join", "timestamp": "2027-01-04T09:30:00Z", "data": {"id": "0b9c1f0e-6f0a-4a52-9a53-0a4c0c3c9a11", "email": "bruno@example.com"}}}}},
+      "responses": {"2XX": {"description": "The message arrived."}}
+    }},
+    "member.leave": {"post": {
+      "operationId": "memberLeave", "summary": "Someone left the company or was removed",
+      "requestBody": {"content": {"application/json": {
+        "schema": {"$ref": "#/components/schemas/MemberEvent"},
+        "example": {"type": "member.leave", "timestamp": "2027-01-04T09:30:00Z", "data": {"id": "0b9c1f0e-6f0a-4a52-9a53-0a4c0c3c9a11", "email": "bruno@example.com"}}}}},
+      "responses": {"2XX": {"description": "The message arrived."}}
+    }}
+  },
+  "components": {"schemas": {
+    "Company": {"type": "object", "required": ["slug", "name", "created_at"], "properties": {
+      "slug": {"type": "string", "description": "The company's name in addresses. It never changes."},
+      "name": {"type": "string"},
+      "created_at": {"type": "string", "format": "date-time"}}},
+    "Member": {"type": "object", "required": ["id", "email", "name", "role", "since"], "properties": {
+      "id": {"type": "string", "format": "uuid"},
+      "email": {"type": "string"},
+      "name": {"type": "string", "description": "Empty until the person writes it."},
+      "role": {"type": "string", "enum": ["owner", "admin", "member"]},
+      "since": {"type": "string", "format": "date-time"}}},
+    "MemberEvent": {"type": "object", "required": ["type", "timestamp", "data"], "properties": {
+      "type": {"type": "string"},
+      "timestamp": {"type": "string", "format": "date-time"},
+      "data": {"type": "object", "required": ["id", "email"], "properties": {"id": {"type": "string", "format": "uuid"}, "email": {"type": "string"}}}}}
+  }}
+}

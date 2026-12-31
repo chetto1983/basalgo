@@ -7,9 +7,10 @@ and an SMTP server.
 **What works:** sign-in with a passkey, a code sent by email, or Google, Microsoft and any
 other OpenID Connect provider, companies with owners, admins and members, invitations, a
 record of activity, plans with limits and subscriptions through Stripe, export and deletion of
-a company's data, an area for those who run the product, isolation between companies enforced by
-Postgres, and [K3S](deploy/README.md) with HTTPS, backups, restore and alerts. **What does not
-exist yet:** a public API. Nobody outside the project has reviewed its security.
+a company's data, an area for those who run the product, a public API with keys, signed webhooks
+and its own documentation, isolation between companies enforced by Postgres, and
+[K3S](deploy/README.md) with HTTPS, backups, restore and alerts. **What does not exist:** SAML,
+SCIM and file uploads. Nobody outside the project has reviewed its security.
 
 ## Try it
 
@@ -21,8 +22,8 @@ make down
 ```
 
 Open http://localhost:8080 and sign in with any address. The email arrives at
-http://localhost:8025, not in a real inbox. The example API works in the same browser session:
-`POST /v1/companies/<company>/pings` with `{"message": "hello"}`.
+http://localhost:8025, not in a real inbox. To try the API, create a key on the company's page and
+follow http://localhost:8080/developers.
 
 If port 5432 is taken, set `BASALGO_POSTGRES_PORT`.
 
@@ -43,6 +44,9 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
   and fail when a table has no protection or an outsider reaches a route. The export and the
   deletion of a company find those tables by themselves, so there is nothing to register. Index
   `tenant_id`, and let references between such tables cascade.
+- **It describes its part of the API** in `openapi.json`. A test fails when a route under `/v1/`
+  is missing there. `webhooks.Publish` tells customers' programs about an event, in the
+  transaction of the change, and `idempotency.Write` makes a write safe to repeat.
 - **What it keeps elsewhere, it deletes in `Forget`,** as billing does with Stripe's customer.
 - **It scales by process.** API and worker replicas carry all enabled modules.
 
@@ -63,8 +67,16 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
 - **A company can leave with its data.** An owner downloads a ZIP with one JSON file for each
   table. Rows stream from Postgres to the browser, one export at a time for each API process.
   Whoever deletes a company has 14 days to change their mind. Then the worker deletes its rows in
-  every module and its customer at Stripe. Backups keep a copy until they expire. A person
+  every module and its customer at Stripe. On K3S backups keep a copy for about 7 more days. A person
   deletes their own account at once, unless a company would be left without an owner.
+- **Programs use the same routes as people.** An API key belongs to one company, has a role and
+  works only under `/v1/`. The database keeps its hash. All the keys of a company share 1,200
+  requests a minute.
+- **Webhooks cannot reach the inside.** The worker checks the address it connects to after the
+  name is resolved, follows no redirect and refuses every address that is not public. Messages
+  are signed as [Standard Webhooks](https://www.standardwebhooks.com) says, tried 8 times in
+  about 28 hours, and have workers of their own, so a slow receiver delays no email. The
+  secrets that sign them are in clear in the database, because every message needs them.
 - **Operators look, and leave a trace.** Addresses in `BASALGO_OPERATORS` see the list of
   companies at `/operator`. To enter one they write a reason, and can read it for an hour.
   Postgres refuses their writes, and the company sees who came and why in its activity. Whoever
@@ -111,10 +123,10 @@ session, a role check, a rate limit and row-level security. One in ten was a wri
 | Requests per second | Served | p50 | p99 | API memory |
 |---|---|---|---|---|
 | 1,000 | 100% | 1 ms | 126 ms | 17 MiB |
-| 2,000 | 99.8% | 13 ms | 144 ms | 24 MiB |
+| 2,000 | 93% to 99.7% in three runs | 16 to 74 ms | 149 to 238 ms | 26 to 32 MiB |
 | 4,000 | 46%, the rest refused with 503 | 50 ms | 197 ms | 35 MiB |
 
-About 2,000 a second is the ceiling of this hardware: 100,000 people could each make a request
+About 2,000 a second is the ceiling of this hardware, where Postgres too is close to its limit: 100,000 people could each make a request
 every 50 seconds. The API runs out of CPU first. With one CPU it served 2,500 a second, and
 then Postgres was the limit. Before sign-in and isolation existed, the same half CPU served
 3,000: each request now makes two more trips to Postgres to open and close its transaction, one
@@ -144,6 +156,7 @@ again with every feature.
 | `BASALGO_WORKER_CONCURRENCY` | `100` | jobs at once; also caps jobs per 100 ms |
 | `BASALGO_DRAIN_DELAY` | `5s` | API only |
 | `BASALGO_SHUTDOWN_TIMEOUT` | `15s` | with the drain, keep it under the pod's grace period |
+| `BASALGO_WEBHOOKS_ALLOW_PRIVATE` | `false` | lets webhooks reach private addresses and plain HTTP, to try them on one machine. Never in production |
 | `BASALGO_DEMO_ENABLED` | `false` | the example module; set it on all three processes |
 
 ### Sign-in with other providers

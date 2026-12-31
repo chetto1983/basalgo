@@ -18,6 +18,7 @@ import (
 	"github.com/chetto1983/basalgo/internal/jobs"
 	"github.com/chetto1983/basalgo/internal/mail"
 	"github.com/chetto1983/basalgo/internal/web"
+	"github.com/chetto1983/basalgo/internal/webhooks"
 )
 
 // graceDays is how long a company can still be saved.
@@ -173,7 +174,7 @@ func (h handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		for _, id := range companies {
-			if err := leaveForGood(ctx, tx, id, me.UserID); err != nil {
+			if err := h.leaveForGood(ctx, tx, id, me); err != nil {
 				return err
 			}
 		}
@@ -201,7 +202,7 @@ func (h handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
 
 // leaveForGood brings the company into the transaction's scope and records the departure. A
 // company needs an owner, unless it is about to be deleted.
-func leaveForGood(ctx context.Context, tx pgx.Tx, tenantID, userID string) error {
+func (h handler) leaveForGood(ctx context.Context, tx pgx.Tx, tenantID string, me *auth.Principal) error {
 	if _, err := tx.Exec(ctx, `SELECT set_config('basalgo.tenant_id', $1, true)`, tenantID); err != nil {
 		return err
 	}
@@ -212,11 +213,14 @@ func leaveForGood(ctx context.Context, tx pgx.Tx, tenantID, userID string) error
 	}
 	var owned bool
 	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT FROM accounts.members WHERE tenant_id = $1 AND role = 'owner' AND user_id <> $2)`, tenantID, userID).Scan(&owned); err != nil {
+		SELECT EXISTS (SELECT FROM accounts.members WHERE tenant_id = $1 AND role = 'owner' AND user_id <> $2)`, tenantID, me.UserID).Scan(&owned); err != nil {
 		return err
 	}
 	if !owned && !ending {
 		return problem("You are the only owner of " + name + ". Make someone else an owner, or delete the company first.")
 	}
-	return audit.Record(ctx, tx, "member.delete", "deleted their account")
+	if err := audit.Record(ctx, tx, "member.delete", "deleted their account"); err != nil {
+		return err
+	}
+	return webhooks.Publish(ctx, tx, h.Queue, "member.leave", memberEvent{me.UserID, me.Email})
 }

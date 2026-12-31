@@ -4,6 +4,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -21,6 +22,12 @@ import (
 )
 
 const schema = "river"
+
+// OutsideQueue is for jobs that wait for other people's servers. It has workers of its own,
+// so slow ones cannot keep our emails waiting.
+const OutsideQueue = "outside"
+
+const outsideWorkers = 20
 
 // Client inserts jobs, and works them when NewWorker built it.
 type Client = river.Client[pgx.Tx]
@@ -42,7 +49,7 @@ func NewWorker(pool *pgxpool.Pool, workers *river.Workers, periodic []*river.Per
 	return river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Schema:          schema,
 		Logger:          slog.Default(),
-		Queues:          map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: concurrency}},
+		Queues:          map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: concurrency}, OutsideQueue: {MaxWorkers: outsideWorkers}},
 		SoftStopTimeout: softStop,
 		Workers:         workers,
 		PeriodicJobs:    periodic,
@@ -53,7 +60,9 @@ func NewWorker(pool *pgxpool.Pool, workers *river.Workers, periodic []*river.Per
 				defer func() { duration.WithLabelValues(job.Kind, result).Observe(time.Since(start).Seconds()) }()
 				err := work(ctx)
 				result = "ok"
-				if err != nil {
+				if _, again := errors.AsType[*river.JobSnoozeError](err); again {
+					result = "ok" // the job itself chose to go on later
+				} else if err != nil {
 					result = "error"
 				}
 				return err

@@ -1,0 +1,42 @@
+{{define "title"}}For developers{{end}}
+{{define "main"}}<h1>For developers</h1>
+<p>Programs work with a company through this API, and hear from it through webhooks. The same contract for tools is in <a href="/v1/openapi.json">OpenAPI format</a>.</p>
+<h2>Start</h2>
+<p>An owner or admin creates a key on the company's page <strong>API keys</strong>, where the company's name in the API is shown too. Send the key with every request:</p>
+<pre>curl {{.Data.URL}}/v1/companies/<em>company</em> \
+  -H "Authorization: Bearer $KEY"</pre>
+<p>A key belongs to one company. Keep it on your server, never in a page or an app that others can open. To replace it, create another, use it, then delete the first.</p>
+<h2>Answers</h2>
+<p>Everything is JSON, with times in UTC. Fields may be added at any time: ignore those you do not know. An error has a <code>code</code> for programs, which never changes, and a <code>message</code> for people:</p>
+<pre>{"error": {"code": "not_found", "message": "There is no such company, or you are not a member."}}</pre>
+<ul>
+<li><strong>401</strong> the key is wrong or was deleted; <strong>403</strong> its role does not allow this; <strong>404</strong> there is no such thing in this company.</li>
+<li><strong>400</strong> and <strong>422</strong> the request must change before it can work.</li>
+<li><strong>429</strong> more than 1,200 requests in a minute for the company; <strong>503</strong> we are busy. Wait the seconds in <code>Retry-After</code> and try again.</li>
+</ul>
+<h2>Repeat a write safely</h2>
+<p>When no answer comes back, you cannot know whether a write was done. Send an <code>Idempotency-Key</code> with each one: any text that names it, up to 255 characters. If you repeat the same request with the same key within a day, nothing happens twice and you get the first answer.</p>
+<h2>Requests</h2>
+{{range .Data.Operations}}<section>
+<h3>{{.Summary}}</h3>
+<p><code>{{.Method}} {{.Path}}</code></p>
+{{with .Description}}<p>{{.}}</p>{{end}}
+{{with .Request}}<p class="muted">Send</p>
+<pre>{{.}}</pre>{{end}}
+<p class="muted">Answer {{.Status}}</p>
+<pre>{{.Response}}</pre>
+</section>
+{{end}}<h2 id="webhooks">Webhooks</h2>
+<p>An owner or admin adds your address on the company's page <strong>Webhooks</strong> and gets its secret. From then on we send each event there with a <code>POST</code>.</p>
+<ul>
+<li><strong>Answer fast, with any 2xx.</strong> After 10 seconds we take the message for lost. Redirects are not followed.</li>
+<li><strong>Expect repetitions, and any order.</strong> The header <code>webhook-id</code> is the same each time: ignore one you have already seen.</li>
+<li><strong>If you do not answer,</strong> we try 7 more times in about 28 hours, then turn the address off. You can turn it on again and resend messages from the page, for 30 days.</li>
+<li><strong>Check the signature.</strong> Anyone can call your address. Messages follow <a href="https://www.standardwebhooks.com">Standard Webhooks</a>, which has libraries for most languages. By hand: decode the secret after <code>whsec_</code> from base64, and compute HMAC-SHA256 of <code>webhook-id</code>, <code>webhook-timestamp</code> and the raw body, joined by dots. Its base64, after <code>v1,</code>, must equal <code>webhook-signature</code>. Refuse a timestamp more than 5 minutes away.</li>
+</ul>
+{{range .Data.Events}}<section>
+<h3><code>{{.Path}}</code></h3>
+<p>{{.Summary}}.</p>
+<pre>{{.Request}}</pre>
+</section>
+{{end}}{{end}}

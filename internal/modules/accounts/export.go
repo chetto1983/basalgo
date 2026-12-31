@@ -119,8 +119,9 @@ func writeTable(ctx context.Context, tx pgx.Tx, archive *zip.Writer, table pgx.I
 	if err != nil {
 		return err
 	}
+	// The file may travel by email, so what signs or opens something stays here.
 	// Row-level security also shows a person's own rows in other companies, hence the WHERE.
-	rows, err := tx.Query(ctx, `SELECT to_jsonb(t) - 'tenant_id' FROM `+table.Sanitize()+` t WHERE tenant_id = $1`, tenantID)
+	rows, err := tx.Query(ctx, `SELECT to_jsonb(t) - ARRAY['tenant_id', 'secret', 'key_hash'] FROM `+table.Sanitize()+` t WHERE tenant_id = $1`, tenantID)
 	if err != nil {
 		return err
 	}

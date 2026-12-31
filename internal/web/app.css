@@ -42,3 +42,10 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .others { margin-top: .75rem; text-align: center; }
 .others p { margin: 0; }
 .code { font-size: 1.5rem; letter-spacing: .2em; }
+code, pre, .secret { font-family: ui-monospace, monospace; font-size: .9375rem; }
+code { overflow-wrap: anywhere; }
+pre { background: var(--card); border: 1px solid var(--line); border-radius: .5rem; padding: .75rem 1rem; overflow-x: auto; }
+h3 { font-size: 1rem; margin: 1.5rem 0 .5rem; }
+main > ul:not(.rows) { padding-left: 1.25rem; }
+main > ul:not(.rows) li + li { margin-top: .5rem; }
+.secret { width: 100%; }

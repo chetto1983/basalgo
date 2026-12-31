@@ -28,6 +28,10 @@ var tenants = map[string]string{"a": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "b"
 // owners signs everyone in as the owner of the company they name.
 type owners struct{}
 
+func (owners) AuthenticateKey(context.Context, string, string) (*auth.Principal, error) {
+	return nil, nil
+}
+
 func (owners) Authenticate(_ context.Context, _, slug string) (*auth.Principal, error) {
 	return &auth.Principal{UserID: "11111111-1111-1111-1111-111111111111", Email: "anna@example.com",
 		Tenant: &auth.Tenant{ID: tenants[slug], Slug: slug, Name: slug, Role: auth.Owner}}, nil

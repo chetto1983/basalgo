@@ -29,6 +29,42 @@ func (people) Authenticate(_ context.Context, token, slug string) (*auth.Princip
 	return p, nil
 }
 
+func (p people) AuthenticateKey(ctx context.Context, key, slug string) (*auth.Principal, error) {
+	found, err := p.Authenticate(ctx, key, slug)
+	if found != nil {
+		found.UserID, found.KeyID = "", key
+	}
+	return found, err
+}
+
+func TestKeys(t *testing.T) {
+	h := newServer(t, 4, prometheus.NewRegistry(),
+		Route{Pattern: "GET /c/{company}", Access: Member, Handler: ok},
+		Route{Pattern: "GET /v1/me", Access: SignedIn, Handler: ok},
+		Route{Pattern: "GET /v1/companies/{company}/admin", Access: Admin, Handler: ok})
+	for _, tc := range []struct {
+		header, path string
+		want         int
+	}{
+		{"Bearer admin", "/v1/companies/acme/admin", 204},
+		{"bearer admin", "/v1/companies/acme/admin", 204},
+		{"Bearer member", "/v1/companies/acme/admin", 403},
+		{"Bearer admin", "/v1/companies/other/admin", 404},
+		{"Bearer expired", "/v1/companies/acme/admin", 401},
+		{"Basic admin", "/v1/companies/acme/admin", 401},
+		{"Bearer admin", "/v1/me", 401},
+		{"Bearer admin", "/c/acme", 303}, // pages are for people
+	} {
+		r := httptest.NewRequest("GET", tc.path, nil)
+		r.Header.Set("Authorization", tc.header)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != tc.want {
+			t.Errorf("%q on %s = %d, want %d", tc.header, tc.path, rec.Code, tc.want)
+		}
+	}
+}
+
 // limits refuses the rule it names, or is down.
 type limits struct {
 	refuse string

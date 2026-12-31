@@ -65,6 +65,9 @@ func TestOutsidersReachNothing(t *testing.T) {
 
 	checked := 0
 	for _, m := range enabled {
+		if m.Routes == nil {
+			continue
+		}
 		for _, route := range m.Routes(module.Deps{Pool: pool, PublicURL: apitest.PublicURL}) {
 			if !strings.Contains(route.Pattern, "{company}") {
 				continue
@@ -87,6 +90,28 @@ func TestOutsidersReachNothing(t *testing.T) {
 	}
 }
 
+// fill leaves a row in every table that belongs to a company. A new table needs a line here:
+// the tests that use it fail without.
+func fill(t *testing.T, owner *pgxpool.Pool, b *apitest.Browser, slug string) {
+	t.Helper()
+	company := "/c/" + slug
+	b.Post(company+"/invitations", "email", "guest-of-"+slug+"@example.com", "role", "member")
+	b.Post(company+"/keys", "name", "key of "+slug, "role", "member")
+	b.Post(company+"/webhooks", "url", "https://"+slug+".example.com")
+	if _, err := owner.Exec(context.Background(), `
+		WITH company AS (SELECT id FROM accounts.tenants WHERE slug = $1),
+		     support AS (INSERT INTO accounts.support SELECT c.id, u.id, 'x', now() + interval '1 hour' FROM company c, accounts.users u),
+		     sent AS (INSERT INTO webhooks.deliveries (tenant_id, endpoint_id, type, body) SELECT tenant_id, e.id, 'test', $1 FROM webhooks.endpoints e JOIN company c ON c.id = e.tenant_id)
+		INSERT INTO billing.companies (tenant_id, customer_id) SELECT id, 'cus_' || $1 FROM company`, slug); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/v1/companies/"+slug+"/pings", strings.NewReader(`{"message":"from `+slug+`"}`))
+	r.Header.Set("Idempotency-Key", "first")
+	if rec := b.Do(r); rec.Code != http.StatusAccepted {
+		t.Fatalf("ping = %d %s", rec.Code, rec.Body)
+	}
+}
+
 // Handlers can be wrong. What must hold then is Postgres: with one company in scope, or
 // nobody, no table shows a row of another.
 func TestDatabaseShowsOnlyTheCompanyInScope(t *testing.T) {
@@ -97,18 +122,7 @@ func TestDatabaseShowsOnlyTheCompanyInScope(t *testing.T) {
 
 	for _, name := range []string{"anna", "bruno"} {
 		b := apitest.SignIn(t, api, pool, name+"@example.com")
-		slug := b.CreateCompany(t, name)
-		b.Post("/c/"+slug+"/invitations", "email", "guest-of-"+name+"@example.com", "role", "member")
-		if _, err := owner.Exec(ctx, `
-			WITH company AS (SELECT id FROM accounts.tenants WHERE slug = $1),
-			     support AS (INSERT INTO accounts.support SELECT c.id, u.id, 'x', now() + interval '1 hour' FROM company c, accounts.users u)
-			INSERT INTO billing.companies (tenant_id) SELECT id FROM company`, slug); err != nil {
-			t.Fatal(err)
-		}
-		r := httptest.NewRequest("POST", "/v1/companies/"+slug+"/pings", strings.NewReader(`{"message":"x"}`))
-		if rec := b.Do(r); rec.Code != http.StatusAccepted {
-			t.Fatalf("ping = %d %s", rec.Code, rec.Body)
-		}
+		fill(t, owner, b, b.CreateCompany(t, name))
 	}
 	id := func(sql string) (id string) {
 		t.Helper()

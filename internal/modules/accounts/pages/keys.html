@@ -1,0 +1,16 @@
+{{define "title"}}API keys of {{.Data.Company.Name}}{{end}}
+{{define "main"}}{{$v := .Data}}{{$c := .Data.Company}}<p><a href="/c/{{$c.Slug}}">{{$c.Name}}</a></p>
+<h1>API keys</h1>
+<p class="muted">A key lets a program act for {{$c.Name}}, whose name in the API is <strong>{{$c.Slug}}</strong>. <a href="/developers">How to use it</a>.</p>
+{{with .Data.Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{with .Data.New}}<h2>Your new key</h2>
+<p role="status">Copy it now: it is not shown again.</p>
+<p><input class="secret" aria-label="New API key" readonly value="{{.}}"></p>{{end}}
+{{with .Data.Keys}}<ul class="rows">{{range .}}<li><span class="who">{{.Name}}<span class="muted">{{.Start}}… as {{.Role}}, created {{.CreatedAt.UTC.Format "2 January 2006"}}, {{with .UsedAt}}last used {{.UTC.Format "2 January 2006"}}{{else}}never used{{end}}</span></span>
+{{if $v.CanManage}}<form method="post" action="/c/{{$c.Slug}}/keys/{{.ID}}/delete"><button class="danger" aria-label="Delete the key {{.Name}}">Delete</button></form>{{end}}</li>{{end}}</ul>{{else}}<p class="muted">No keys yet.</p>{{end}}
+{{if .Data.CanManage}}<h2>Create a key</h2>
+<form class="inline fill" method="post" action="/c/{{$c.Slug}}/keys">
+<input name="name" aria-label="What uses it" placeholder="What uses it, such as Warehouse" required maxlength="100">
+<select name="role" aria-label="Role"><option>member</option><option>admin</option></select>
+<button class="primary">Create key</button>
+</form>{{end}}{{end}}

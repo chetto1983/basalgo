@@ -38,9 +38,12 @@ type Tenant struct {
 	Role           Role
 }
 
-// Principal is a signed-in person. Tenant is set only on routes that name one.
+// Principal is a signed-in person, or a program with an API key. Tenant is set only on routes
+// that name one.
 type Principal struct {
 	SessionID, UserID, Email, Name string
+	// KeyID is set for a program, which has no UserID.
+	KeyID string
 	// Operator is one of those who run the product.
 	Operator bool
 	Tenant   *Tenant

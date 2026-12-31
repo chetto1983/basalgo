@@ -36,6 +36,8 @@ var needs = map[Access]auth.Role{Member: auth.Member, Admin: auth.Admin, Owner: 
 // is not a member.
 type Authenticator interface {
 	Authenticate(ctx context.Context, token, slug string) (*auth.Principal, error)
+	// AuthenticateKey does the same for the API key of a program.
+	AuthenticateKey(ctx context.Context, key, slug string) (*auth.Principal, error)
 }
 
 // Limiter counts events. *limit.Limiter is the real one.
@@ -47,6 +49,8 @@ type Limiter interface {
 var (
 	perAddress = limit.Rule{Name: "address", Max: 1200, Window: time.Minute}
 	perUser    = limit.Rule{Name: "user", Max: 600, Window: time.Minute}
+	// For programs. All the keys of a company share it.
+	perCompany = limit.Rule{Name: "company", Max: 1200, Window: time.Minute}
 )
 
 // guard checks the caller before the handler runs. Each request counts once: for the person
@@ -73,12 +77,7 @@ func (s *server) guard(route Route) http.HandlerFunc {
 			}
 			return
 		}
-		cookie, err := r.Cookie(s.sessionCookie)
-		if err != nil {
-			s.signInFirst(w, r)
-			return
-		}
-		p, err := s.sessions.Authenticate(r.Context(), cookie.Value, r.PathValue("company"))
+		p, err := s.identify(r)
 		if err != nil {
 			Fail(w, r, err)
 			return
@@ -88,7 +87,13 @@ func (s *server) guard(route Route) http.HandlerFunc {
 			return
 		}
 		r2 := r.WithContext(auth.With(r.Context(), p))
-		if !s.within(w, r2, perUser, p.UserID) {
+		rule, key := perUser, p.UserID
+		if p.KeyID != "" {
+			if rule, key = perCompany, p.KeyID; p.Tenant != nil {
+				key = p.Tenant.ID
+			}
+		}
+		if !s.within(w, r2, rule, key) {
 			return
 		}
 		if route.Access == Operator && !p.Operator {
@@ -109,6 +114,24 @@ func (s *server) guard(route Route) http.HandlerFunc {
 		}
 		route.Handler(w, r2)
 	}
+}
+
+// identify returns who is asking, or nil. Programs send a key, which works only on the API
+// and only where a company is named.
+func (s *server) identify(r *http.Request) (*auth.Principal, error) {
+	company := r.PathValue("company")
+	if header := r.Header.Get("Authorization"); header != "" && isAPI(r) {
+		scheme, key, _ := strings.Cut(header, " ")
+		if !strings.EqualFold(scheme, "Bearer") || company == "" {
+			return nil, nil
+		}
+		return s.sessions.AuthenticateKey(r.Context(), strings.TrimSpace(key), company)
+	}
+	cookie, err := r.Cookie(s.sessionCookie)
+	if err != nil {
+		return nil, nil
+	}
+	return s.sessions.Authenticate(r.Context(), cookie.Value, company)
 }
 
 // within applies a general limit. When Redis is down it lets the request through: the cap on
@@ -134,7 +157,7 @@ func (s *server) signInFirst(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isAPI(r) {
-		WriteError(w, r, http.StatusUnauthorized, "unauthenticated", "Sign in first.")
+		WriteError(w, r, http.StatusUnauthorized, "unauthenticated", "Send a valid API key, or sign in first.")
 		return
 	}
 	http.Redirect(w, r, "/login", http.StatusSeeOther)

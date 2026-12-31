@@ -33,6 +33,9 @@ import (
 //go:embed migrations pages
 var files embed.FS
 
+//go:embed openapi.json
+var openAPI []byte
+
 func sub(dir string) fs.FS {
 	f, err := fs.Sub(files, dir)
 	if err != nil {
@@ -59,6 +62,7 @@ func Module(o Options) module.Module {
 	return module.Module{
 		Name:       "accounts",
 		Migrations: sub("migrations"),
+		OpenAPI:    openAPI,
 		Routes:     func(d module.Deps) []httpapi.Route { return routes(d, o) },
 		Jobs: func(workers *river.Workers, pool *pgxpool.Pool) {
 			river.AddWorker(workers, &cleaner{pool: pool})
@@ -83,7 +87,7 @@ type handler struct {
 	seats                                          SeatLimit
 	exporting                                      chan struct{} // one at a time
 	signIn, code, home, account, company, activity *template.Template
-	operator                                       *template.Template
+	operator, keys                                 *template.Template
 }
 
 func routes(d module.Deps, o Options) []httpapi.Route {
@@ -92,7 +96,7 @@ func routes(d module.Deps, o Options) []httpapi.Route {
 		Deps: d, cookies: cookiesFor(d.PublicURL), passkeys: newPasskeys(d.PublicURL), seats: o.Seats, exporting: make(chan struct{}, 1),
 		signIn: web.Page(pages, "sign_in.html"), code: web.Page(pages, "code.html"),
 		home: web.Page(pages, "home.html"), account: web.Page(pages, "account.html"), activity: web.Page(pages, "activity.html"),
-		company: web.Page(pages, "company.html"), operator: web.Page(pages, "operator.html"),
+		company: web.Page(pages, "company.html"), operator: web.Page(pages, "operator.html"), keys: web.Page(pages, "keys.html"),
 	}
 	for _, p := range o.Providers {
 		h.providers = append(h.providers, newProvider(p, d.PublicURL))
@@ -128,6 +132,9 @@ func routes(d module.Deps, o Options) []httpapi.Route {
 
 		{Pattern: "GET /c/{company}", Access: httpapi.Member, Handler: h.showCompany},
 		{Pattern: "GET /c/{company}/activity", Access: httpapi.Admin, Handler: h.showActivity},
+		{Pattern: "GET /c/{company}/keys", Access: httpapi.Admin, Handler: h.showKeys},
+		{Pattern: "POST /c/{company}/keys", Access: httpapi.Admin, Handler: h.createKey},
+		{Pattern: "POST /c/{company}/keys/{id}/delete", Access: httpapi.Admin, Handler: h.deleteKey},
 		{Pattern: "POST /c/{company}/leave", Access: httpapi.Member, Handler: h.leaveCompany},
 		{Pattern: "POST /c/{company}/name", Access: httpapi.Admin, Handler: h.renameCompany},
 		{Pattern: "POST /c/{company}/invitations", Access: httpapi.Admin, Handler: h.invite},
@@ -137,6 +144,9 @@ func routes(d module.Deps, o Options) []httpapi.Route {
 		{Pattern: "POST /c/{company}/export", Access: httpapi.Owner, Handler: h.export, Timeout: exportTimeout},
 		{Pattern: "POST /c/{company}/delete", Access: httpapi.Owner, Handler: h.scheduleDeletion},
 		{Pattern: "POST /c/{company}/keep", Access: httpapi.Owner, Handler: h.cancelDeletion},
+
+		{Pattern: "GET /v1/companies/{company}", Access: httpapi.Member, Handler: h.getCompany},
+		{Pattern: "GET /v1/companies/{company}/members", Access: httpapi.Member, Handler: h.listMembers},
 	}
 }
 
@@ -153,7 +163,8 @@ func (s Sessions) Authenticate(ctx context.Context, token, slug string) (*auth.P
 		return nil, nil
 	}
 	var p auth.Principal
-	var tenantID, tenantSlug, tenantName, role *string
+	var tenantID, tenantSlug, tenantName *string
+	var role auth.Role
 	err := s.Pool.QueryRow(ctx, `
 		SELECT session_id::text, user_id::text, email, name, tenant_id::text, tenant_slug, tenant_name, role
 		FROM accounts.authenticate($1, $2)`, hash(token), slug).
@@ -166,8 +177,8 @@ func (s Sessions) Authenticate(ctx context.Context, token, slug string) (*auth.P
 	}
 	p.Operator = slices.Contains(s.Operators, p.Email)
 	// Whoever stops being an operator loses the access that is still open.
-	if tenantID != nil && (*role != string(auth.Support) || p.Operator) {
-		p.Tenant = &auth.Tenant{ID: *tenantID, Slug: *tenantSlug, Name: *tenantName, Role: auth.Role(*role)}
+	if tenantID != nil && role != "" && (role != auth.Support || p.Operator) {
+		p.Tenant = &auth.Tenant{ID: *tenantID, Slug: *tenantSlug, Name: *tenantName, Role: role}
 	}
 	return &p, nil
 }

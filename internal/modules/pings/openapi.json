@@ -1,0 +1,48 @@
+{
+  "paths": {
+    "/v1/companies/{company}/pings": {
+      "post": {
+        "operationId": "createPing",
+        "summary": "Create a ping",
+        "description": "The answer comes before the work is done. Read the ping again, or listen to ping.processed, to know when it is.",
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {"required": true, "content": {"application/json": {
+          "schema": {"type": "object", "additionalProperties": false, "required": ["message"], "properties": {"message": {"type": "string", "minLength": 1, "maxLength": 200}}},
+          "example": {"message": "hello"}}}},
+        "responses": {
+          "202": {"description": "Accepted. Location is the address of the ping.", "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/Ping"},
+            "example": {"id": "3f8e2a56-1f1b-4d0e-8a43-6d1c5d1f7a20", "message": "hello", "created_at": "2027-01-04T09:30:00Z", "processed_at": null}}}},
+          "422": {"$ref": "#/components/responses/Error"}}
+      }
+    },
+    "/v1/companies/{company}/pings/{id}": {
+      "get": {
+        "operationId": "getPing",
+        "summary": "Read a ping",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+        "responses": {"200": {"description": "The ping.", "content": {"application/json": {
+          "schema": {"$ref": "#/components/schemas/Ping"},
+          "example": {"id": "3f8e2a56-1f1b-4d0e-8a43-6d1c5d1f7a20", "message": "hello", "created_at": "2027-01-04T09:30:00Z", "processed_at": "2027-01-04T09:30:01Z"}}}}}
+      }
+    }
+  },
+  "webhooks": {
+    "ping.processed": {"post": {
+      "operationId": "pingProcessed", "summary": "A ping was processed",
+      "requestBody": {"content": {"application/json": {
+        "schema": {"type": "object", "required": ["type", "timestamp", "data"], "properties": {
+          "type": {"const": "ping.processed"}, "timestamp": {"type": "string", "format": "date-time"},
+          "data": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string", "format": "uuid"}}}}},
+        "example": {"type": "ping.processed", "timestamp": "2027-01-04T09:30:01Z", "data": {"id": "3f8e2a56-1f1b-4d0e-8a43-6d1c5d1f7a20"}}}}},
+      "responses": {"2XX": {"description": "The message arrived."}}
+    }}
+  },
+  "components": {"schemas": {
+    "Ping": {"type": "object", "required": ["id", "message", "created_at", "processed_at"], "properties": {
+      "id": {"type": "string", "format": "uuid"},
+      "message": {"type": "string"},
+      "created_at": {"type": "string", "format": "date-time"},
+      "processed_at": {"type": ["string", "null"], "format": "date-time"}}}
+  }}
+}
