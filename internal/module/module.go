@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/chetto1983/basalgo/internal/audit"
 	"github.com/chetto1983/basalgo/internal/db"
 	"github.com/chetto1983/basalgo/internal/httpapi"
 	"github.com/chetto1983/basalgo/internal/jobs"
@@ -37,9 +38,9 @@ type Module struct {
 	Periodic []*river.PeriodicJob
 }
 
-// Schemas lists the schemas of the modules that have one, in order.
+// Schemas lists the platform's schema, which every module may write to, and then the modules', in order.
 func Schemas(modules []Module) []db.Schema {
-	var schemas []db.Schema
+	schemas := []db.Schema{audit.Schema()}
 	for _, m := range modules {
 		if m.Migrations != nil {
 			schemas = append(schemas, db.Schema{Name: m.Name, Migrations: m.Migrations})

@@ -1,0 +1,5 @@
+{{define "title"}}Activity of {{.Data.Company.Name}}{{end}}
+{{define "main"}}{{$c := .Data.Company}}<p><a href="/c/{{$c.Slug}}">{{$c.Name}}</a></p>
+<h1>Activity</h1>
+{{with .Data.Events}}<ul class="rows">{{range .}}<li><span class="who">{{.Actor}} {{.Summary}}<span class="muted">{{.At.UTC.Format "2 January 2006, 15:04 UTC"}}</span></span></li>{{end}}</ul>{{else}}<p class="muted">Nothing here yet.</p>{{end}}
+{{with .Data.Older}}<p><a href="/c/{{$c.Slug}}/activity?before={{.}}">Older</a></p>{{end}}{{end}}

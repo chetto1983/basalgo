@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/chetto1983/basalgo/internal/audit"
 	"github.com/chetto1983/basalgo/internal/auth"
 	"github.com/chetto1983/basalgo/internal/db"
 	"github.com/chetto1983/basalgo/internal/httpapi"
@@ -79,8 +79,10 @@ func (h handler) renameCompany(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.change(w, r, func(ctx context.Context, tx pgx.Tx, tenant *auth.Tenant) error {
-		_, err := tx.Exec(ctx, `UPDATE accounts.tenants SET name = $1 WHERE id = $2`, name, tenant.ID)
-		return err
+		if _, err := tx.Exec(ctx, `UPDATE accounts.tenants SET name = $1 WHERE id = $2`, name, tenant.ID); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, "company.rename", "renamed the company to "+name)
 	})
 }
 
@@ -116,6 +118,9 @@ func (h handler) invite(w http.ResponseWriter, r *http.Request) {
 			tenant.ID, email, role, expires); err != nil {
 			return err
 		}
+		if err := audit.Record(ctx, tx, "invitation.send", "invited "+email+" as "+string(role)); err != nil {
+			return err
+		}
 		// The link carries no secret: only someone who can read this inbox can sign in with
 		// the invited address.
 		_, err := h.Queue.InsertTx(ctx, tx, mail.Job{
@@ -131,7 +136,12 @@ func (h handler) invite(w http.ResponseWriter, r *http.Request) {
 
 func (h handler) cancelInvitation(w http.ResponseWriter, r *http.Request) {
 	h.change(w, r, func(ctx context.Context, tx pgx.Tx, tenant *auth.Tenant) error {
-		return one(tx.Exec(ctx, `DELETE FROM accounts.invitations WHERE id = $1 AND tenant_id = $2`, r.PathValue("id"), tenant.ID))
+		var email string
+		if err := tx.QueryRow(ctx, `DELETE FROM accounts.invitations WHERE id = $1 AND tenant_id = $2 RETURNING email`,
+			r.PathValue("id"), tenant.ID).Scan(&email); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, "invitation.cancel", "cancelled the invitation to "+email)
 	})
 }
 
@@ -142,24 +152,32 @@ func (h handler) changeRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.change(w, r, func(ctx context.Context, tx pgx.Tx, tenant *auth.Tenant) error {
-		if _, err := lockMember(ctx, tx, tenant.ID, r.PathValue("id"), role == auth.Owner); err != nil {
+		before, err := lockMember(ctx, tx, tenant.ID, r.PathValue("id"), role == auth.Owner)
+		if err != nil || before.Role == string(role) {
 			return err
 		}
-		return one(tx.Exec(ctx, `UPDATE accounts.members SET role = $1 WHERE tenant_id = $2 AND user_id = $3`,
-			role, tenant.ID, r.PathValue("id")))
+		if _, err := tx.Exec(ctx, `UPDATE accounts.members SET role = $1 WHERE tenant_id = $2 AND user_id = $3`,
+			role, tenant.ID, before.ID); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, "member.role", fmt.Sprintf("changed %s from %s to %s", before.Email, before.Role, role))
 	})
 }
 
 func (h handler) removeMember(w http.ResponseWriter, r *http.Request) {
 	h.change(w, r, func(ctx context.Context, tx pgx.Tx, tenant *auth.Tenant) error {
-		role, err := lockMember(ctx, tx, tenant.ID, r.PathValue("id"), false)
+		who, err := lockMember(ctx, tx, tenant.ID, r.PathValue("id"), false)
 		if err != nil {
 			return err
 		}
-		if role != auth.Member && tenant.Role != auth.Owner {
+		if who.Role != string(auth.Member) && tenant.Role != auth.Owner {
 			return problem("Only an owner can remove an admin or an owner.")
 		}
-		return one(tx.Exec(ctx, `DELETE FROM accounts.members WHERE tenant_id = $1 AND user_id = $2`, tenant.ID, r.PathValue("id")))
+		if err := audit.Record(ctx, tx, "member.remove", "removed "+who.Email); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM accounts.members WHERE tenant_id = $1 AND user_id = $2`, tenant.ID, who.ID)
+		return err
 	})
 }
 
@@ -169,32 +187,36 @@ func (h handler) leaveCompany(w http.ResponseWriter, r *http.Request) {
 		if _, err := lockMember(r.Context(), tx, me.Tenant.ID, me.UserID, false); err != nil {
 			return err
 		}
-		return one(tx.Exec(r.Context(), `DELETE FROM accounts.members WHERE tenant_id = $1 AND user_id = $2`, me.Tenant.ID, me.UserID))
+		if err := audit.Record(r.Context(), tx, "member.leave", "left"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(r.Context(), `DELETE FROM accounts.members WHERE tenant_id = $1 AND user_id = $2`, me.Tenant.ID, me.UserID)
+		return err
 	})
 	h.finish(w, r, err, "/")
 }
 
-// lockMember returns the member's role, and makes sure that the company keeps an owner.
+// lockMember returns the member, and makes sure that the company keeps an owner.
 // Changes to the members of one company take turns on its row: without that, two owners who
 // leave together would each see the other still there.
-func lockMember(ctx context.Context, tx pgx.Tx, tenantID, userID string, staysOwner bool) (auth.Role, error) {
+func lockMember(ctx context.Context, tx pgx.Tx, tenantID, userID string, staysOwner bool) (m member, err error) {
 	if !auth.IsUUID(userID) {
-		return "", pgx.ErrNoRows
+		return m, pgx.ErrNoRows
 	}
 	if _, err := tx.Exec(ctx, `SELECT FROM accounts.tenants WHERE id = $1 FOR UPDATE`, tenantID); err != nil {
-		return "", err
+		return m, err
 	}
-	var role auth.Role
 	var owners int
 	if err := tx.QueryRow(ctx, `
-		SELECT role, (SELECT count(*) FROM accounts.members WHERE tenant_id = $1 AND role = 'owner')
-		FROM accounts.members WHERE tenant_id = $1 AND user_id = $2`, tenantID, userID).Scan(&role, &owners); err != nil {
-		return "", err
+		SELECT u.id::text, u.email, m.role, (SELECT count(*) FROM accounts.members WHERE tenant_id = $1 AND role = 'owner')
+		FROM accounts.members m JOIN accounts.users u ON u.id = m.user_id
+		WHERE m.tenant_id = $1 AND m.user_id = $2`, tenantID, userID).Scan(&m.ID, &m.Email, &m.Role, &owners); err != nil {
+		return m, err
 	}
-	if role == auth.Owner && owners == 1 && !staysOwner {
-		return "", problem("A company needs an owner. Make someone else an owner first.")
+	if m.Role == string(auth.Owner) && owners == 1 && !staysOwner {
+		return m, problem("A company needs an owner. Make someone else an owner first.")
 	}
-	return role, nil
+	return m, nil
 }
 
 // problem is an error whose text is written for the person.
@@ -225,12 +247,4 @@ func (h handler) finish(w http.ResponseWriter, r *http.Request, err error, next 
 	default:
 		seeOther(w, r, next)
 	}
-}
-
-// one turns a statement that matched nothing into pgx.ErrNoRows.
-func one(tag pgconn.CommandTag, err error) error {
-	if err == nil && tag.RowsAffected() == 0 {
-		return pgx.ErrNoRows
-	}
-	return err
 }

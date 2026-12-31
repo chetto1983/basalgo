@@ -5,10 +5,10 @@ A SaaS boilerplate in Go, built to serve many users from very little hardware. O
 and an SMTP server.
 
 **What works:** sign-in with a passkey, a code sent by email, or Google, Microsoft and any
-other OpenID Connect provider, companies with owners, admins and members,
-invitations, isolation between companies enforced by Postgres, and [K3S](deploy/README.md) with
-HTTPS, backups, restore and alerts. **What does not exist yet:** payments. Nobody
-outside the project has reviewed its security.
+other OpenID Connect provider, companies with owners, admins and members, invitations, a
+record of activity, isolation between companies enforced by Postgres, and
+[K3S](deploy/README.md) with HTTPS, backups, restore and alerts. **What does not exist yet:**
+payments. Nobody outside the project has reviewed its security.
 
 ## Try it
 
@@ -48,6 +48,9 @@ its migrations, plus one line in [modules.go](internal/modules/modules.go). Copy
   runs, and answers 404 to outsiders. Below it, `auth.InTx` tells Postgres who is asking, and
   row-level security hides every other company's rows even from a wrong query. Jobs name their
   company with `auth.Scope`.
+- **Each company has a record of who did what.** `audit.Record` writes it in the transaction of
+  the change. Owners and admins read it. The application can add to it, but Postgres refuses to
+  let it change or delete a line.
 - **There are no passwords.** A code has 8 digits, works once, for 10 minutes and 5 tries, and
   only in the browser that asked for it. The database keeps hashes of codes and session tokens.
   The queue keeps each email, code included, for about a day after it is sent.

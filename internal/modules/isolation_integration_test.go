@@ -106,7 +106,7 @@ func TestDatabaseShowsOnlyTheCompanyInScope(t *testing.T) {
 	annaID := id(`SELECT id::text FROM accounts.users WHERE email = 'anna@example.com'`)
 	annasTenant := id(`SELECT id::text FROM accounts.tenants WHERE slug = 'anna'`)
 
-	names := make([]string, 0, len(enabled))
+	names := []string{"audit"}
 	for _, m := range enabled {
 		names = append(names, m.Name)
 	}
@@ -141,8 +141,8 @@ func TestDatabaseShowsOnlyTheCompanyInScope(t *testing.T) {
 			continue
 		}
 		scope := auth.Scope{UserID: annaID, TenantID: annasTenant}
-		if own := count(t, pool, scope, table.Name, "tenant_id = '"+annasTenant+"'"); own != 1 {
-			t.Errorf("%s shows anna %d of their own rows, want 1: fill the table above", table.Name, own)
+		if own := count(t, pool, scope, table.Name, "tenant_id = '"+annasTenant+"'"); own == 0 {
+			t.Errorf("%s shows anna none of their own rows: fill the table above", table.Name)
 		}
 		if n := count(t, pool, scope, table.Name, "tenant_id <> '"+annasTenant+"'"); n != 0 {
 			t.Errorf("%s shows anna %d rows of another company", table.Name, n)

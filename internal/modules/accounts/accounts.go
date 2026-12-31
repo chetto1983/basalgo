@@ -58,10 +58,10 @@ func Module(providers []config.OIDCProvider) module.Module {
 
 type handler struct {
 	module.Deps
-	cookies                              cookies
-	providers                            []*provider
-	passkeys                             *webauthn.WebAuthn
-	signIn, code, home, account, company *template.Template
+	cookies                                        cookies
+	providers                                      []*provider
+	passkeys                                       *webauthn.WebAuthn
+	signIn, code, home, account, company, activity *template.Template
 }
 
 func routes(d module.Deps, providers []config.OIDCProvider) []httpapi.Route {
@@ -69,7 +69,7 @@ func routes(d module.Deps, providers []config.OIDCProvider) []httpapi.Route {
 	h := handler{
 		Deps: d, cookies: cookiesFor(d.PublicURL), passkeys: newPasskeys(d.PublicURL),
 		signIn: web.Page(pages, "sign_in.html"), code: web.Page(pages, "code.html"),
-		home: web.Page(pages, "home.html"), account: web.Page(pages, "account.html"),
+		home: web.Page(pages, "home.html"), account: web.Page(pages, "account.html"), activity: web.Page(pages, "activity.html"),
 		company: web.Page(pages, "company.html"),
 	}
 	for _, p := range providers {
@@ -100,6 +100,7 @@ func routes(d module.Deps, providers []config.OIDCProvider) []httpapi.Route {
 		{Pattern: "POST /invitations/{id}/decline", Access: httpapi.SignedIn, Handler: h.declineInvitation},
 
 		{Pattern: "GET /c/{company}", Access: httpapi.Member, Handler: h.showCompany},
+		{Pattern: "GET /c/{company}/activity", Access: httpapi.Admin, Handler: h.showActivity},
 		{Pattern: "POST /c/{company}/leave", Access: httpapi.Member, Handler: h.leaveCompany},
 		{Pattern: "POST /c/{company}/name", Access: httpapi.Admin, Handler: h.renameCompany},
 		{Pattern: "POST /c/{company}/invitations", Access: httpapi.Admin, Handler: h.invite},

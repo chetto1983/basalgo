@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/chetto1983/basalgo/internal/audit"
 	"github.com/chetto1983/basalgo/internal/auth"
 	"github.com/chetto1983/basalgo/internal/db"
 	"github.com/chetto1983/basalgo/internal/httpapi"
@@ -93,8 +94,10 @@ func (h handler) insertCompany(ctx context.Context, userID, name, slug string) (
 		if _, err := tx.Exec(ctx, `INSERT INTO accounts.tenants (id, slug, name) VALUES ($1, $2, $3)`, id, slug, name); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO accounts.members (tenant_id, user_id, role) VALUES ($1, $2, 'owner')`, id, userID)
-		return err
+		if _, err := tx.Exec(ctx, `INSERT INTO accounts.members (tenant_id, user_id, role) VALUES ($1, $2, 'owner')`, id, userID); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, "company.create", "created "+name)
 	})
 }
 
@@ -158,7 +161,13 @@ func (h handler) answer(w http.ResponseWriter, r *http.Request, accept bool) {
 			// The invitation may have been cancelled or changed since it was found.
 			if err := tx.QueryRow(r.Context(), `
 				DELETE FROM accounts.invitations WHERE id = $1 AND email = $2 AND expires_at > now() RETURNING role`,
-				r.PathValue("id"), me.Email).Scan(&role); err != nil || !accept {
+				r.PathValue("id"), me.Email).Scan(&role); err != nil {
+				return err
+			}
+			if !accept {
+				return audit.Record(r.Context(), tx, "invitation.decline", "declined the invitation")
+			}
+			if err := audit.Record(r.Context(), tx, "invitation.accept", "joined as "+role); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(r.Context(), `

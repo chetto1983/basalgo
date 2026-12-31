@@ -304,7 +304,7 @@ func TestEveryPageRenders(t *testing.T) {
 	slug := b.CreateCompany(t, `<script>alert(1)</script>`)
 	b.Post("/account", "name", "Anna")
 	b.Post("/c/"+slug+"/invitations", "email", "bruno@example.com", "role", "member")
-	for _, path := range []string{"/login", "/", "/account", "/c/" + slug} {
+	for _, path := range []string{"/login", "/", "/account", "/c/" + slug, "/c/" + slug + "/activity"} {
 		rec := b.Get(path)
 		if body := rec.Body.String(); rec.Code != 200 || !strings.HasSuffix(strings.TrimSpace(body), "</html>") || strings.Contains(body, "<script>") {
 			t.Errorf("%s = %d %s", path, rec.Code, body)

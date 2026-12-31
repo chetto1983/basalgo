@@ -7,7 +7,8 @@
 <select name="role" aria-label="Role of {{.Email}}"><option{{if eq .Role "owner"}} selected{{end}}>owner</option><option{{if eq .Role "admin"}} selected{{end}}>admin</option><option{{if eq .Role "member"}} selected{{end}}>member</option></select>
 <button aria-label="Save role of {{.Email}}">Save</button></form>{{else}}<span class="muted">{{.Role}}</span>{{end}}
 {{if and (ne .ID $me) (or $v.IsOwner (and $v.CanManage (eq .Role "member")))}}<form method="post" action="/c/{{$c.Slug}}/members/{{.ID}}/remove"><button class="danger" aria-label="Remove {{.Email}}">Remove</button></form>{{end}}</span></li>{{end}}</ul>
-{{if .Data.CanManage}}<h2>Invite someone</h2>
+{{if .Data.CanManage}}<p><a href="/c/{{$c.Slug}}/activity">Activity</a></p>
+<h2>Invite someone</h2>
 <form class="inline fill" method="post" action="/c/{{$c.Slug}}/invitations">
 <input name="email" type="email" aria-label="Email address" placeholder="Email address" required maxlength="254">
 <select name="role" aria-label="Role"><option>member</option><option>admin</option></select>
