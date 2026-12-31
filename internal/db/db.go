@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/chetto1983/basalgo/internal/redact"
+	"github.com/chetto1983/basalgo/internal/wait"
 )
 
 const (
@@ -31,11 +33,20 @@ func Open(ctx context.Context, url string, maxConns int) (*pgxpool.Pool, error) 
 	if err != nil {
 		return nil, errors.New("database pool: " + redact.Error(err))
 	}
-	if err := pool.Ping(ctx); err != nil {
+	if err := wait.Until(ctx, starting, pool.Ping); err != nil {
 		pool.Close()
 		return nil, errors.New("database ping: " + redact.Error(err))
 	}
 	return pool, nil
+}
+
+// starting tells a server that is not up yet from one that refuses us.
+func starting(err error) bool {
+	if refusal, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return refusal.Code == "57P03" // cannot_connect_now
+	}
+	_, unreachable := errors.AsType[*pgconn.ConnectError](err)
+	return unreachable
 }
 
 // ErrRLSBypass reports a role that ignores row-level security.

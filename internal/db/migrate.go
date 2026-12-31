@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/chetto1983/basalgo/internal/redact"
+	"github.com/chetto1983/basalgo/internal/wait"
 )
 
 // Schema is a Postgres schema with its own migrations and its own version, so that a module
@@ -48,7 +49,11 @@ func Migrate(ctx context.Context, bootstrapURL, migrateURL, appURL string, schem
 	if lockURL == "" {
 		lockURL = migrateURL
 	}
-	lock, err := pgx.Connect(ctx, lockURL)
+	var lock *pgx.Conn
+	err := wait.Until(ctx, starting, func(ctx context.Context) (err error) {
+		lock, err = pgx.Connect(ctx, lockURL)
+		return err
+	})
 	if err != nil {
 		return errors.New("migration lock: " + redact.Error(err))
 	}

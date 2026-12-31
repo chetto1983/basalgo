@@ -12,6 +12,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/chetto1983/basalgo/internal/redact"
+	"github.com/chetto1983/basalgo/internal/wait"
 )
 
 // ErrUnavailable means Redis could not answer. The caller decides: general traffic goes on,
@@ -47,7 +48,8 @@ func Open(ctx context.Context, url string, metrics prometheus.Registerer) (*Limi
 	opts.WriteTimeout = 200 * time.Millisecond
 	opts.MaxRetries = -1 // none: a late count is worth less than a fast answer
 	client := redis.NewClient(opts)
-	if err := client.Ping(ctx).Err(); err != nil {
+	ping := func(ctx context.Context) error { return client.Ping(ctx).Err() }
+	if err := wait.Until(ctx, unreachable, ping); err != nil {
 		_ = client.Close()
 		return nil, errors.New("redis ping: " + redact.Error(err))
 	}
@@ -56,6 +58,12 @@ func Open(ctx context.Context, url string, metrics prometheus.Registerer) (*Limi
 	})}
 	metrics.MustRegister(l.failures)
 	return l, nil
+}
+
+// unreachable is any failure but an answer from Redis, such as a wrong password.
+func unreachable(err error) bool {
+	var answer redis.Error
+	return !errors.As(err, &answer)
 }
 
 // Close releases the connections.
