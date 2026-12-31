@@ -9,7 +9,7 @@ other OpenID Connect provider, companies with owners, admins and members, invita
 record of activity, plans with limits and subscriptions through Stripe, export and deletion of
 a company's data, an area for those who run the product, a public API with keys, signed webhooks
 and its own documentation, isolation between companies enforced by Postgres, and
-[K3S](deploy/README.md) with HTTPS, backups, restore and alerts. **What does not exist:** SAML,
+[K3S](deploy/README.md) with HTTPS, backups, restore and alerts, also behind a NAT. **What does not exist:** SAML,
 SCIM and file uploads. Nobody outside the project has reviewed its security.
 
 ## Try it

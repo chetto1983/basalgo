@@ -9,6 +9,12 @@ groups:
         annotations:
           what: No copy of the API is available. The product is down.
           do: kubectl -n basalgo get pods, then the logs of deployment/api. If Postgres is down, start there.
+      - alert: TunnelDown
+        expr: kube_deployment_status_replicas_available{deployment="tunnel"} == 0
+        for: 2m
+        annotations:
+          what: The tunnel is not connected to Cloudflare. Nobody can reach the product.
+          do: kubectl -n basalgo logs deployment/tunnel, then https://www.cloudflarestatus.com
       - alert: PostgresDown
         expr: kube_statefulset_status_replicas_ready{statefulset="postgres"} == 0
         for: 1m

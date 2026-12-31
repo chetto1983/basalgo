@@ -6,7 +6,7 @@ updates:
     groups:
       go: {update-types: [minor, patch]}
   - package-ecosystem: docker
-    directories: [/, /deploy/base, /deploy/monitoring, /deploy/postgres, /deploy/e2e]
+    directories: [/, /deploy/base, /deploy/monitoring, /deploy/postgres, /deploy/tunnel, /deploy/e2e]
     schedule: {interval: weekly}
   - package-ecosystem: docker-compose
     directory: /

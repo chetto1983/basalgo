@@ -39,6 +39,7 @@ go.work.sum
 !/deploy/example
 !/deploy/monitoring
 !/deploy/postgres
+!/deploy/tunnel
 !/deploy/e2e
 !/deploy/README.md
 

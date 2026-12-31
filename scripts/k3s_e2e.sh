@@ -15,7 +15,7 @@ k() { kubectl -n basalgo "$@"; }
 finish() {
   status=$?
   ((status == 0)) || { k get pods; k logs -l 'app in (api,worker,migrate,postgres)' --tail 8 --prefix; } >&2
-  rm -rf "$work" "deploy/$name"
+  rm -rf "$work" "deploy/$name" "deploy/$name-tunnel"
 }
 trap finish EXIT
 fail() { echo "FAILED: $1" >&2; exit 1; }
@@ -73,6 +73,31 @@ reach() { k exec deploy/redis -- timeout 3 nc -z "$1" "$2" 2>/dev/null; }
 if reach postgres 5432; then fail "Redis reaches Postgres"; fi
 if kubectl -n outside exec mail -- timeout 3 nc -z postgres.basalgo 5432 2>/dev/null; then fail "another namespace reaches Postgres"; fi
 kubectl -n outside exec mail -- timeout 3 nc -z s3 3900 || fail "nc cannot tell an open port"
+
+step "the way in through a tunnel"
+# There is no Cloudflare here. A shell with the tunnel's label and network rules stands in for
+# cloudflared, which passes on the headers that Cloudflare sends and adds none about addresses.
+bash scripts/new_deployment.sh "$name-tunnel" "$host" ops@example.com tunnel >/dev/null
+k delete job migrate >/dev/null # a Job cannot be changed, not even to try
+kubectl apply -k "deploy/$name-tunnel" --dry-run=server >/dev/null || fail "the manifests with a tunnel"
+k create secret generic tunnel --from-literal TUNNEL_TOKEN=none >/dev/null
+k apply -k deploy/tunnel >/dev/null
+k patch deployment tunnel --type json -p "[
+  {op: replace, path: /spec/template/spec/containers/0/image, value: $(k get deployment redis -o jsonpath='{.spec.template.spec.containers[0].image}')},
+  {op: replace, path: /spec/template/spec/containers/0/args, value: [sleep, infinity]},
+  {op: remove, path: /spec/template/spec/containers/0/readinessProbe}]" >/dev/null
+k rollout status deployment/tunnel --timeout 60s >/dev/null
+visit() { k exec deploy/tunnel -- timeout 5 wget -qO- --header 'X-Forwarded-For: 6.6.6.6, 203.0.113.9' "$@"; }
+for _ in $(seq 20); do visit http://api/login >/dev/null 2>&1 && break; sleep 0.5; done
+# This wget sends the form again at every redirect, until it is refused: what counts is the address.
+visit --post-data email=bruno@example.com http://api/login >/dev/null 2>&1 || true
+seen=$(k exec deploy/redis -- redis-cli --scan)
+grep -qF 203.0.113.9 <<<"$seen" && ! grep -qF 6.6.6.6 <<<"$seen" || fail "the limits do not count the address Cloudflare saw: $seen"
+for door in postgres:5432 s3.outside:3900 kubernetes.default:443; do
+  if k exec deploy/tunnel -- timeout 3 nc -z "${door%:*}" "${door#*:}" 2>/dev/null; then fail "the tunnel reaches $door"; fi
+done
+k delete -k deploy/tunnel >/dev/null
+k delete secret tunnel >/dev/null
 
 step "a release and a dead pod under load"
 sql "CREATE TEMP TABLE people AS SELECT n, gen_random_uuid() AS person, gen_random_uuid() AS tenant FROM generate_series(1, 100) n;

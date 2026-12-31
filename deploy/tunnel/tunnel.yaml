@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tunnel}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector: {matchLabels: {app: tunnel}}
+  strategy: {rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  template:
+    metadata: {labels: {app: tunnel}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: tunnel
+          image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+          args: [tunnel, --no-autoupdate, --metrics, "0.0.0.0:2000", run]
+          envFrom: [{secretRef: {name: tunnel}}]
+          ports: [{name: http, containerPort: 2000}]
+          # Ready means connected to Cloudflare. There is no liveness probe, because cloudflared
+          # connects again by itself and a restart would not bring the line back.
+          readinessProbe: {httpGet: {path: /ready, port: http}, periodSeconds: 10}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
