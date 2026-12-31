@@ -2,12 +2,11 @@ package db
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
-	"os"
+	"regexp"
 	"strings"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -20,8 +19,14 @@ import (
 	"github.com/chetto1983/basalgo/internal/redact"
 )
 
-//go:embed migrations/*.sql
-var migrationsFS embed.FS
+// Schema is a Postgres schema with its own migrations and its own version, so that a module
+// can be added or removed without renumbering anyone else's.
+type Schema struct {
+	Name       string
+	Migrations fs.FS
+}
+
+var schemaName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 
 const trackerTable = "schema_migrations"
 
@@ -31,9 +36,14 @@ const migrationLock int64 = 0x424153414C474F31
 // Step is extra schema work done under the migration lock, after the SQL migrations.
 type Step func(ctx context.Context, pool *pgxpool.Pool) error
 
-// Migrate brings the schema to this build's version. Concurrent runs wait for each other.
+// Migrate brings every schema to this build's version, in order. Concurrent runs wait for each other.
 // bootstrapURL is a superuser and may be empty: then both roles must already exist.
-func Migrate(ctx context.Context, bootstrapURL, migrateURL, appURL string, steps ...Step) error {
+func Migrate(ctx context.Context, bootstrapURL, migrateURL, appURL string, schemas []Schema, steps ...Step) error {
+	for _, s := range schemas {
+		if !schemaName.MatchString(s.Name) {
+			return fmt.Errorf("%q cannot be a schema name", s.Name)
+		}
+	}
 	lockURL := bootstrapURL
 	if lockURL == "" {
 		lockURL = migrateURL
@@ -58,16 +68,10 @@ func Migrate(ctx context.Context, bootstrapURL, migrateURL, appURL string, steps
 		return err
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS `+Schema); err != nil {
-		return fmt.Errorf("create schema: %w", err)
-	}
-	if err := applyMigrations(ctx, migrateURL); err != nil {
-		return err
-	}
-	// The API and the worker read the tracker at start, and never write it.
-	if _, err := pool.Exec(ctx, fmt.Sprintf(`GRANT USAGE ON SCHEMA %[1]s TO %[2]s;
-		GRANT SELECT ON %[1]s.%[3]s TO %[2]s`, Schema, AppRole, trackerTable)); err != nil {
-		return fmt.Errorf("grant tracker access: %w", err)
+	for _, schema := range schemas {
+		if err := migrateSchema(ctx, pool, migrateURL, schema); err != nil {
+			return fmt.Errorf("schema %s: %w", schema.Name, err)
+		}
 	}
 	for _, step := range steps {
 		if err := step(ctx, pool); err != nil {
@@ -77,8 +81,23 @@ func Migrate(ctx context.Context, bootstrapURL, migrateURL, appURL string, steps
 	return nil
 }
 
-func applyMigrations(ctx context.Context, migrateURL string) error {
-	src, err := iofs.New(migrationsFS, "migrations")
+func migrateSchema(ctx context.Context, pool *pgxpool.Pool, migrateURL string, schema Schema) error {
+	if _, err := pool.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS `+schema.Name); err != nil {
+		return fmt.Errorf("create: %w", err)
+	}
+	if err := applyMigrations(ctx, migrateURL, schema); err != nil {
+		return err
+	}
+	// The API and the worker read the tracker at start, and never write it.
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`GRANT USAGE ON SCHEMA %[1]s TO %[2]s;
+		GRANT SELECT ON %[1]s.%[3]s TO %[2]s`, schema.Name, AppRole, trackerTable)); err != nil {
+		return fmt.Errorf("grant tracker access: %w", err)
+	}
+	return nil
+}
+
+func applyMigrations(ctx context.Context, migrateURL string, schema Schema) error {
+	src, err := iofs.New(schema.Migrations, ".")
 	if err != nil {
 		return fmt.Errorf("embedded migrations: %w", err)
 	}
@@ -88,7 +107,7 @@ func applyMigrations(ctx context.Context, migrateURL string) error {
 	}
 	target.Scheme = "pgx5"
 	query := target.Query()
-	query.Set("x-migrations-table", fmt.Sprintf("%q.%q", Schema, trackerTable))
+	query.Set("x-migrations-table", fmt.Sprintf("%q.%q", schema.Name, trackerTable))
 	query.Set("x-migrations-table-quoted", "true")
 	target.RawQuery = query.Encode()
 
@@ -110,32 +129,31 @@ func applyMigrations(ctx context.Context, migrateURL string) error {
 	return nil
 }
 
-// CheckMigrated fails unless the schema is clean and at least at this build's version. A
+// CheckMigrated fails unless every schema is clean and at least at this build's version. A
 // newer schema is accepted, so old pods keep running while a rollout migrates first. That
 // makes every migration's contract: the previous release must still work after it.
-func CheckMigrated(ctx context.Context, pool *pgxpool.Pool) error {
-	want, err := headVersion()
-	if err != nil {
-		return err
-	}
-	var version uint
-	var dirty bool
-	err = pool.QueryRow(ctx, `SELECT version, dirty FROM `+Schema+`.`+trackerTable).Scan(&version, &dirty)
-	if err != nil {
-		return fmt.Errorf("read schema version (has `basalgo migrate` run?): %w", err)
-	}
-	if dirty || version < want {
-		return fmt.Errorf("schema at version %d (dirty=%t), this build needs %d: run `basalgo migrate`", version, dirty, want)
+func CheckMigrated(ctx context.Context, pool *pgxpool.Pool, schemas []Schema) error {
+	for _, schema := range schemas {
+		src, err := iofs.New(schema.Migrations, ".")
+		if err != nil {
+			return fmt.Errorf("schema %s: embedded migrations: %w", schema.Name, err)
+		}
+		want, err := lastVersion(src)
+		if err != nil {
+			return fmt.Errorf("schema %s: %w", schema.Name, err)
+		}
+		var version uint
+		var dirty bool
+		tracker := pgx.Identifier{schema.Name, trackerTable}.Sanitize()
+		if err := pool.QueryRow(ctx, `SELECT version, dirty FROM `+tracker).Scan(&version, &dirty); err != nil {
+			return fmt.Errorf("schema %s: read version (has `basalgo migrate` run?): %w", schema.Name, err)
+		}
+		if dirty || version < want {
+			return fmt.Errorf("schema %s is at version %d (dirty=%t), this build needs %d: run `basalgo migrate`",
+				schema.Name, version, dirty, want)
+		}
 	}
 	return nil
-}
-
-func headVersion() (uint, error) {
-	src, err := iofs.New(migrationsFS, "migrations")
-	if err != nil {
-		return 0, fmt.Errorf("embedded migrations: %w", err)
-	}
-	return lastVersion(src)
 }
 
 func lastVersion(src source.Driver) (uint, error) {
@@ -145,7 +163,7 @@ func lastVersion(src source.Driver) (uint, error) {
 	}
 	for {
 		next, err := src.Next(version)
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return version, nil
 		}
 		if err != nil {

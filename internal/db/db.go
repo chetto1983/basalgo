@@ -13,8 +13,6 @@ import (
 )
 
 const (
-	// Schema holds the application tables and the migration tracker.
-	Schema = "basalgo"
 	// AppRole is the unprivileged role the API and the worker connect as.
 	AppRole = "basalgo_app"
 	// MigrateRole owns the tables. Only `basalgo migrate` uses it.
@@ -54,10 +52,9 @@ func VerifyRLSEnforced(ctx context.Context, pool *pgxpool.Pool) error {
 	err := pool.QueryRow(ctx, `
 		SELECT r.rolname, r.rolsuper OR r.rolbypassrls,
 		       (SELECT count(*) FROM pg_class c
-		        WHERE c.relnamespace = to_regnamespace($1)
-		          AND c.relkind IN ('r', 'p') AND c.relrowsecurity
+		        WHERE c.relkind IN ('r', 'p') AND c.relrowsecurity
 		          AND pg_has_role(current_user, c.relowner, 'USAGE'))
-		FROM pg_roles r WHERE r.rolname = current_user`, Schema).Scan(&role, &exempt, &owned)
+		FROM pg_roles r WHERE r.rolname = current_user`).Scan(&role, &exempt, &owned)
 	if err != nil {
 		return fmt.Errorf("check row-level security: %w", err)
 	}

@@ -1,7 +1,7 @@
 # Local stack. The passwords are public: never reuse them, and never expose these ports.
 x-basalgo: &basalgo
   image: basalgo:local
-  environment: &env
+  environment:
     BASALGO_DB_URL: postgres://basalgo_app:local-only@postgres:5432/basalgo?sslmode=disable
     BASALGO_DEMO_ENABLED: "true"
     GOMEMLIMIT: 100MiB
@@ -35,6 +35,7 @@ services:
     build: .
     command: [migrate]
     environment:
+      BASALGO_DEMO_ENABLED: "true"
       BASALGO_DB_BOOTSTRAP_URL: postgres://postgres:local-only@postgres:5432/basalgo?sslmode=disable
       BASALGO_DB_MIGRATE_URL: postgres://basalgo_migrate:local-only@postgres:5432/basalgo?sslmode=disable
       BASALGO_DB_URL: postgres://basalgo_app:local-only@postgres:5432/basalgo?sslmode=disable
